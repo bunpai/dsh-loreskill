@@ -1,8 +1,10 @@
 /**
  * log —— 运行日志收集：结构化 JSONL 落盘，用于他机安装后的远程排障。
  *
- * 位置：<DSH_HOME|~/.dsh>/logs/skillclaw/skillclaw.jsonl（与 DSH 自身 logs/ 同区，
- * 收集日志时一锅端）。按大小轮转：单文件超 512 KiB 改名 .1（只留一代，总量封顶 ~1 MB）。
+ * 位置：<DSH_HOME|~/.dsh>/skillclaw/logs/skillclaw.jsonl——插件自留地内
+ * （repo/stats/settings/logs 全在 skillclaw/ 下，与宿主日志区分离）。
+ * beta.10 之前在宿主 logs/ 区，首次写入时一次性拷贝迁移（不删旧文件）。
+ * 按大小轮转：单文件超 512 KiB 改名 .1（只留一代，总量封顶 ~1 MB）。
  *
  * 纪律：
  * - 绝不写技能正文 / 会话 transcript / 用户消息内容——只写元数据
@@ -11,15 +13,37 @@
  * - 一切异常吞掉：日志不能影响插件主功能。
  */
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
 const MAX_BYTES = 512 * 1024
 
+function dshHome(): string {
+  return process.env.DSH_HOME ?? path.join(homedir(), '.dsh')
+}
+
 export function logDir(): string {
-  const home = process.env.DSH_HOME ?? path.join(homedir(), '.dsh')
-  return path.join(home, 'logs', 'skillclaw')
+  return path.join(dshHome(), 'skillclaw', 'logs')
+}
+
+/** 一次性迁移：beta.10 前日志在 <home>/logs/skillclaw/，拷贝过来保留历史
+ *  （转化统计读日志聚合，丢了可惜）。拷贝不删除——旧文件原样留底。 */
+let migrated = false
+function migrateLegacyLog(): void {
+  if (migrated) return
+  migrated = true
+  try {
+    const target = logFile()
+    if (existsSync(target)) return
+    const legacyDir = path.join(dshHome(), 'logs', 'skillclaw')
+    const legacy = path.join(legacyDir, 'skillclaw.jsonl')
+    if (!existsSync(legacy)) return
+    mkdirSync(logDir(), { recursive: true })
+    copyFileSync(legacy, target)
+    const legacyRotated = legacy + '.1'
+    if (existsSync(legacyRotated)) copyFileSync(legacyRotated, target + '.1')
+  } catch { /* 迁移失败不影响主流程 */ }
 }
 
 export function logFile(): string {
@@ -34,6 +58,7 @@ function clip(v: unknown, n: number): unknown {
 /** 写一条日志。fields 值会被截断（字符串 300 字符）。任何失败静默。 */
 export function logEvent(level: 'info' | 'warn' | 'error' | 'debug', event: string, fields?: Record<string, unknown>): void {
   try {
+    migrateLegacyLog()
     const dir = logDir()
     mkdirSync(dir, { recursive: true })
     const file = logFile()
