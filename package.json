@@ -1,10 +1,13 @@
 {
   "name": "dsh-skillclaw",
-  "version": "0.1.0-beta.6",
+  "version": "0.1.0-beta.7",
   "description": "DSH plugin: progressive disclosure of a SkillClaw shared skill repo via a single search/list/load tool, with usage telemetry back into skill_stats.json.",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/bunpai/dsh-skillclaw.git" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bunpai/dsh-skillclaw.git"
+  },
   "scripts": {
     "build": "node scripts/build.mjs"
   },

@@ -48,6 +48,13 @@ export interface Config {
   /** system prompt 索引最多列多少个技能（0=不注入索引）。索引是召回的关键：
    *  模型看不见仓里有什么就永远不会主动 search—— Lauren 播客方法论的核心教训 */
   promptIndexMaxSkills: number
+  /** 主动召回总开关：agent/pre-step 钩子里对用户消息做 BM25 检索，命中即注入
+   *  召回指针（beta.7 泛化修复——索引披露对弱指令遵循模型不够，检索要发生在管线里） */
+  recallInject: boolean
+  /** 召回 BM25 最低分阈值：低于此分不注入（误报成本虽低但会稀释注意力）。默认 4 */
+  recallMinScore: number
+  /** 单次最多召回几个技能（指针制成本低，但也别贪多）。默认 2 */
+  recallMaxSkills: number
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -72,4 +79,7 @@ export const DEFAULT_CONFIG: Config = {
   autoDistillMaxSessions: 5,
   gitCommit: true,
   promptIndexMaxSkills: 15,
+  recallInject: true,
+  recallMinScore: 4,
+  recallMaxSkills: 2,
 }

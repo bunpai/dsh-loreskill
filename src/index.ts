@@ -21,6 +21,7 @@ import { composeConfig, readUserConfigSync, userConfigPath } from './user-config
 import { candidateOp, loadAutoState, runAutoTick, submitSession, type AutoDeps } from './autodistill.js'
 import { callChat, readSkillclawLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile } from './log.js'
+import { wireRecall } from './recall.js'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 
@@ -126,6 +127,7 @@ export function apply(ctx: Context, patchConfig: Config) {
     },
   })
   const disposeTool = ctx.tools.register(createSkillclawTool(repo, () => state.config, resolveChat))
+  const disposeRecall = wireRecall(ctx, { getConfig: () => state.config, repo })
 
   // ---- system prompt 技能索引（召回修复的核心）----
   // 教训（Windows beta.4 实测）：纯渐进式披露 = 模型看不见仓里有什么 → 永远不主动
@@ -199,6 +201,7 @@ export function apply(ctx: Context, patchConfig: Config) {
     if (autoTimer !== undefined) clearInterval(autoTimer)
     clearInterval(indexTimer)
     disposeTool()
+    disposeRecall()
     disposeSection()
   }
 }

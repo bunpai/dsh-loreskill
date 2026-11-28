@@ -62,7 +62,8 @@ export interface ResolvedChat { chat: ChatFn; source: string }
 
 const NAME_SYS = [
   '给这段 agent 会话摘要起一个技能名。只输出名字本身：小写字母/数字/连字符，kebab-case，≤40 字符。',
-  '概括会话里最具代表性的可复用主题（如 git-worktree-review、api-auth-troubleshoot）。不要任何解释。',
+  '用「能力/问题类型」词汇概括可复用主题——未来用户会用不同的领域词汇描述同类问题，名字必须按「哪类问题」而非「这次做了什么」起。',
+  '好：git-worktree-review、api-auth-troubleshoot、xlsx-batch-plotting；坏：zifu-changui-plot、261120-fix、myproject-deploy（领域实例/日期/项目名都不行）。不要任何解释。',
 ].join('\n')
 
 const JUDGE_SYS = [
@@ -71,6 +72,8 @@ const JUDGE_SYS = [
   '特别留意：用户纠正过 agent 的地方（「不对」「别这样」「以后都…」「我说过」）——被纠正过的做法最值得沉淀，防止再犯。',
   '不值得：一次性问答、闲聊、简单查询、纯阅读无操作产出、已在常识内的操作。',
   'scope 判定：这套做法换个项目还成立吗？成立→global；只对当前项目/工作区成立→workspace。',
+  '命名规则（重要）：name 用「能力/问题类型」词汇，不要用具体领域实例（产品名/项目名/文件名/日期/拼音缩写）。',
+  '好：xlsx-batch-plotting、api-auth-troubleshoot、zstd-log-repair；坏：zifu-changui-plot、261120-fix、myproject-deploy。',
   '只输出一行 JSON：{"should":true|false,"name":"kebab-case-建议技能名","scope":"global|workspace","reason":"一句中文理由"}',
   'name 只用小写字母数字连字符，≤40 字符；不值得时 name 给空串。',
 ].join('\n')
@@ -135,7 +138,11 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
           pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', detail: '会话太短' })
           continue
         }
-        const judge = parseJudge(await resolved.chat(JUDGE_SYS, t.text, 0.1))
+        const existingNames = (await deps.repo.list()).map(e => e.name)
+        const judgeInput = (existingNames.length > 0
+          ? '已有技能：' + existingNames.join('、') + '\n（若会话做法属于某个已有技能的更新或补充，直接返回该已有技能名，不要起近似新名造成碎片；真正新颖的做法才起新名）\n\n'
+          : '') + t.text
+        const judge = parseJudge(await resolved.chat(JUDGE_SYS, judgeInput, 0.1))
         if (judge === undefined) throw new Error('judge 返回无法解析')
         if (!judge.should || judge.name === '') {
           state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'skip', detail: judge.reason }

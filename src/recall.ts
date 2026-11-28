@@ -1,0 +1,147 @@
+/**
+ * recall —— 主动召回：把「模型看见索引后自己想起来」升级为「管线检索后直接喂给它」。
+ *
+ * 背景（Windows beta.4/5 实战诊断）：纯索引披露对弱指令遵循模型不够——
+ * 索引在 system prompt 里但模型可能扫一眼就过；且窄技能名/描述连检索都命中不了。
+ * 本模块在 agent/pre-step 瀑布钩子里对用户消息做 BM25 检索，命中超阈值时把
+ * 「召回指针」作为附加 user 消息塞进同一步——与用户的任务原文并排进上下文，
+ * 时机精确到第一个 step，不依赖模型自觉。
+ *
+ * 设计约束：
+ * - 指针而非正文：只注「去 load 哪个技能」，正文仍走 skillclaw load——
+ *   保住 skill_stats.json inject_count 遥测回路，误报成本仅几十 token。
+ * - 检索永远用 BM25（毫秒级、无网络）：pre-step 瀑布在 turn 关键路径上，
+ *   embedding 的延迟与脆弱性不值得；泛化召回靠蒸馏 prompt 的能力词汇解决。
+ * - 绝不 throw：瀑布里炸了会断 step——全部 try/catch 兜底返回原 decision。
+ * - 防循环：跳过 source.kind 以 'plugin:' 开头的消息（含自己的召回通知）。
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { Config } from './config.js'
+import type { SkillRepo, SkillEntry } from './repo.js'
+import { rankBm25 } from './search.js'
+import { visibleByCwd } from './tool.js'
+import { logEvent } from './log.js'
+
+/** 最小结构契约——只对齐我们用到的字段，避免深依赖宿主类型版本。 */
+interface RecallUserMessage {
+  content?: unknown
+  source?: { kind?: string; form?: string; summary?: string }
+}
+interface RecallAgent {
+  session?: { header?: { cwd?: string } }
+}
+interface PreStepPayload {
+  agent: RecallAgent
+  messages?: RecallUserMessage[]
+  turn?: number
+  step?: number
+}
+interface PreStepEnter { kind: 'enter'; messages: RecallUserMessage[] }
+type PreStepDecision = PreStepEnter | { kind: string }
+type WaterfallNext = () => Promise<PreStepDecision>
+
+/** 每个 agent 每个技能的召回冷却（30 分钟）——同一任务连发消息不重复轰炸。 */
+const COOLDOWN_MS = 30 * 60 * 1000
+/** 检索输入截断：贴 long log 时只取开头已经足够表征任务。 */
+const QUERY_CAP = 800
+/** 短于这个长度的文本不检索（「好」「继续」之类没有召回价值）。 */
+const MIN_QUERY_CHARS = 6
+
+/** 从消息 content 数组提取纯文本（type==='text' 项拼接）。 */
+function extractText(message: RecallUserMessage): string {
+  if (!Array.isArray(message.content)) return ''
+  let out = ''
+  for (const part of message.content as { type?: string; text?: string }[]) {
+    if (part !== null && typeof part === 'object' && part.type === 'text' && typeof part.text === 'string') out += part.text + ' '
+  }
+  return out.trim()
+}
+
+/** 是否插件自己产出的消息（召回通知/顾问干预等）——跳过防自喂循环。
+ *  两种惯例并存：advisor 系 'plugin:<name>' 前缀 kind；core 系 kind='plugin' + plugin 字段。 */
+function isPluginSourced(message: RecallUserMessage): boolean {
+  const kind = message.source?.kind ?? ''
+  return kind === 'plugin' || kind.startsWith('plugin:')
+}
+
+/** 构造召回指针通知（v4 直接生产者来源，与 dsh-mastermind 同契约）。 */
+function recallNotice(hits: { name: string; description: string; score: number }[]): RecallUserMessage {
+  const lines = hits.map(h => '- **' + h.name + '** — ' + h.description.replace(/\s+/g, ' ').slice(0, 90))
+  const names = hits.map(h => h.name).join(' ')
+  const text = '[SkillClaw 召回] 检测到可能相关的沉淀技能：\n' + lines.join('\n') +
+    '\n开始动手前先调用 skillclaw action=load 读取完整技能（name 逐个传入：' + names + '）；与本任务无关则忽略本条。'
+  return createUserMessage({
+    content: [{ type: 'text', text }],
+    source: { kind: 'plugin:dsh-skillclaw', form: 'notice', summary: '召回 ' + hits.length + ' 个技能' },
+  })
+}
+
+export interface RecallDeps {
+  getConfig: () => Config
+  repo: SkillRepo
+}
+
+/**
+ * wireRecall —— 注册 agent/pre-step 瀑布钩子。返回 disposer。
+ * 命中时把召回指针 append 进 decision.messages，与用户任务同步进入上下文。
+ */
+export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
+  // WeakMap：agent 销毁后 cooldown 表随之回收，不泄漏
+  const cooldowns = new WeakMap<object, Map<string, number>>()
+
+  const dispose = (ctx as unknown as {
+    on: (event: string, fn: (payload: PreStepPayload, next: WaterfallNext) => Promise<PreStepDecision>) => () => void
+  }).on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    try {
+      const config = deps.getConfig()
+      if (!config.recallInject) return decision
+      if (decision.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
+      const incoming = payload.messages ?? []
+      if (incoming.length === 0) return decision
+
+      // 汇总本批非插件来源的文本
+      let queryText = ''
+      for (const m of incoming) {
+        if (isPluginSourced(m)) continue
+        queryText += extractText(m) + ' '
+      }
+      queryText = queryText.trim().slice(0, QUERY_CAP)
+      if (queryText.length < MIN_QUERY_CHARS) return decision
+
+      // 检索：cwd 可见性过滤（workspace 技能不跨域召回）+ BM25
+      const cwd = payload.agent?.session?.header?.cwd ?? ''
+      const all = await deps.repo.list()
+      const visible = visibleByCwd(all, cwd)
+      if (visible.length === 0) return decision
+      const ranked = rankBm25(visible, queryText, config)
+      const hits = ranked.filter(s => s.score >= config.recallMinScore).slice(0, Math.max(1, config.recallMaxSkills))
+      if (hits.length === 0) return decision
+
+      // 冷却：同 agent 同技能 30 分钟内只召回一次
+      const agentKey = payload.agent as unknown as object
+      let table = cooldowns.get(agentKey)
+      if (table === undefined) { table = new Map(); cooldowns.set(agentKey, table) }
+      const nowMs = Date.now()
+      const freshHits = hits.filter(h => {
+        const last = table!.get(h.name) ?? 0
+        return nowMs - last >= COOLDOWN_MS
+      })
+      if (freshHits.length === 0) return decision
+      for (const h of freshHits) table!.set(h.name, nowMs)
+
+      logEvent('info', 'recall.inject', {
+        skills: freshHits.map(h => h.name).join(','),
+        scores: freshHits.map(h => Math.round(h.score * 10) / 10).join(','),
+        turn: payload.turn ?? -1,
+      })
+      return { ...decision, messages: [...decision.messages, recallNotice(freshHits)] }
+    } catch (e) {
+      logEvent('warn', 'recall.error', { error: String(e).slice(0, 200) })
+      return decision
+    }
+  })
+  return dispose
+}

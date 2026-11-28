@@ -186,6 +186,16 @@ export function SkillClawSettings() {
         </>}
       </fieldset>
       <fieldset>
+        <legend>主动召回</legend>
+        <p className='sc-legendsub'>{'不用等 agent 自己想起来搜——每条用户消息进上下文前，先在管线里做一次 BM25 检索，命中就把「该 load 哪个技能」的指针一并注入。毫秒级、无网络、误报成本几十 token。'}</p>
+        <Chk title='启用主动召回' k='recallInject' locked={locked.has('recallInject')} draft={d} set={set}
+          hint='关闭后回到纯索引披露模式（只靠 system prompt 列表 + agent 自觉 search）。' />
+        <Num title='召回最低分' k='recallMinScore' unit='分' locked={locked.has('recallMinScore')} draft={d} set={set}
+          hint='BM25 命中分低于此值不注入（默认 4）。调低更敏感更多召回，调高更克制。' />
+        <Num title='单次召回上限' k='recallMaxSkills' unit='个' locked={locked.has('recallMaxSkills')} draft={d} set={set}
+          hint='一条消息最多注入几个技能指针（默认 2）；同一技能 30 分钟内不会重复召回。' />
+      </fieldset>
+      <fieldset>
         <legend>沉淀模型（可选）</legend>
         <p className='sc-legendsub'>{'skillclaw distill / 自动沉淀用的成稿模型。留空则回退读 ~/.skillclaw/config.yaml 的 llm 段；再没有则 distill 不可用（transcript + save 手动路径不受影响）。'}</p>
         <div className='sc-row'><Name title='成稿模型' k='distillProvider + distillModel' /><div className='sc-field'>

@@ -17,6 +17,11 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
   （workspace 技能带 ◈ 绑定路径标注）注入 `## SkillClaw shared skill repo`
   section，条数上限 `promptIndexMaxSkills`（默认 15，0=关闭）。模型靠识别
   而非探索——看见匹配的条目就会 load；超出上限的长尾靠 search 补
+- **主动召回（beta.7）**：不等模型自己想起来——`agent/pre-step` 瀑布钩子里对每条
+  用户消息做 BM25 检索（毫秒级、无网络），命中超阈值（`recallMinScore` 默认 4）
+  就把「该 load 哪个技能」的指针作为附加 user 消息与用户任务同步注入第一个 step。
+  指针而非正文：保住 inject_count 遥测，误报成本几十 token；同技能 30 分钟冷却；
+  workspace 技能不跨域召回；插件来源消息跳过防自喂循环；任何异常静默直通
 - 技能不进原生 catalog（catalog 无感），正文按需 load
 - `load` 每次回写 `skill_stats.json`（`inject_count+1` + `last_injected_at`，
   新条目 `effectiveness=0.5` 与 SkillClaw `record_injection` 中性先验一致），
@@ -66,9 +71,16 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
     autoDistillMode: candidate                       # candidate=人工采纳(默认) | auto=直接入仓
     autoDistillMaxSessions: 5                        # 每 tick 最多扫描的最近会话数
     promptIndexMaxSkills: 15                         # system prompt 索引条数上限（0=关闭索引）
+    recallInject: true                               # 主动召回总开关（pre-step 检索注入）
+    recallMinScore: 4                                # 召回 BM25 最低分（噪声~2 信号~6+，4 是实测分界线）
+    recallMaxSkills: 2                               # 单次最多召回几个技能指针
 ```
 
 - **长会话重判**：早期被判「不值得」的会话不会永久漏网——日志较上次判定增长 ≥4KB 且冷却 ≥30min 后自动重判（同名去重天然幂等）。judge 输入为头 55% + 尾 45% 采样，尾部纠正信号不丢失。
+- **泛化命名与描述（beta.7）**：judge/起名/成稿三级 prompt 都要求用「能力/问题类型」词汇
+  （好：xlsx-batch-plotting；坏：zifu-changui-plot 这类领域实例/日期/项目名），
+  description 先能力后实例 ≤90 字——未来会话用不同领域词汇描述同类问题也要能命中。
+  judge 还会收到已有技能名单：同主题归并到已有名（靠同名去重防碎片），真正新颖才起新名。
 ## 版本控制（git 集成）
 
 `gitCommit`（默认 true）：仓在 git 仓库内时，`save`/`distill`/`crystallize`/`scope` 写盘后自动 `git commit` 该技能目录（pathspec 限定，不碰仓内其他改动）；不在 git 仓内静默跳过。`

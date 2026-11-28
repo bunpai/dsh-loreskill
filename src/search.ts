@@ -76,7 +76,7 @@ function buildDocs(entries: SkillEntry[], includeBody: boolean): Bm25Doc[] {
   })
 }
 
-function bm25Rank(entries: SkillEntry[], query: string, config: Config): ScoredSkill[] {
+export function rankBm25(entries: SkillEntry[], query: string, config: Config): ScoredSkill[] {
   if (entries.length === 0) return []
   const docs = buildDocs(entries, config.includeBodyInSearch)
   const N = docs.length
@@ -201,7 +201,7 @@ async function embedDocs(entries: SkillEntry[], config: Config): Promise<number[
 
 /** embedding 模式：BM25 召回 + cosine 排名，RRF(k=60) 融合 */
 export async function scoreHybrid(entries: SkillEntry[], query: string, config: Config): Promise<ScoredSkill[]> {
-  const bm25 = bm25Rank(entries, query, config)
+  const bm25 = rankBm25(entries, query, config)
   const [qVec] = await embedBatch(config, [query])
   const docVecs = await embedDocs(entries, config)
 
@@ -236,10 +236,10 @@ export async function search(entries: SkillEntry[], query: string, config: Confi
       const ranked = await scoreHybrid(entries, query, config)
       return { results: ranked, modeUsed: 'embedding' }
     } catch (err) {
-      const b = bm25Rank(entries, query, config)
+      const b = rankBm25(entries, query, config)
       return { results: b, modeUsed: 'bm25', warning: 'embedding 调用失败已回落 bm25：' + (err instanceof Error ? err.message : String(err)) }
     }
   }
   if (mode === 'keyword') return { results: keywordRank(entries, query, config), modeUsed: 'keyword' }
-  return { results: bm25Rank(entries, query, config), modeUsed: 'bm25' }
+  return { results: rankBm25(entries, query, config), modeUsed: 'bm25' }
 }
