@@ -1,0 +1,222 @@
+/**
+ * autodistill —— evolve 式自动沉淀：定时扫 DSH 会话 → judge 要不要沉淀 →
+ * 按模式入仓（auto）或进候选队列（candidate）等人工采纳。
+ *
+ * 状态文件 <stateFile>（默认设在用户层配置旁）：processed（已判过的会话）、
+ * candidates（待人工采纳）、events（时间线事件，面板沉淀日志展示）。
+ * 会话内一键提交走 submitSession()：跳过 judge 的 should 判定直接成稿。
+ */
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import type { Config } from './config.js'
+import type { SkillRepo } from './repo.js'
+import { listSessions, resolveSession, transcript } from './session.js'
+import { callDistillModel, saveSkill, type ChatFn } from './distill.js'
+import { logEvent } from './log.js'
+
+export interface AutoCandidate { sessionId: string; name: string; reason: string; at: string }
+export interface AutoEvent {
+  at: string
+  sessionId: string
+  verdict: 'saved' | 'candidate' | 'skip' | 'error' | 'submitted'
+  name?: string
+  detail?: string
+}
+interface AutoState {
+  processed: Record<string, AutoEvent>
+  candidates: AutoCandidate[]
+  events: AutoEvent[]
+}
+const EMPTY: AutoState = { processed: {}, candidates: [], events: [] }
+
+export async function loadAutoState(file: string): Promise<AutoState> {
+  try {
+    const j = JSON.parse(await readFile(file, 'utf8')) as Partial<AutoState>
+    return {
+      processed: typeof j.processed === 'object' && j.processed !== null ? j.processed : {},
+      candidates: Array.isArray(j.candidates) ? j.candidates : [],
+      events: Array.isArray(j.events) ? j.events : [],
+    }
+  } catch { return { processed: {}, candidates: [], events: [] } }
+}
+
+async function saveAutoState(file: string, state: AutoState): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true })
+  const tmp = file + '.tmp'
+  await writeFile(tmp, JSON.stringify(state, null, 2), 'utf8')
+  await rename(tmp, file)
+}
+
+function pushEvent(state: AutoState, ev: AutoEvent): void {
+  state.events.unshift(ev)
+  if (state.events.length > 80) state.events.length = 80
+}
+
+/** 对话调用解析结果：chat 由宿主侧按配置构造（DSH 模型目录或 config.yaml 裸端点）。 */
+export interface ResolvedChat { chat: ChatFn; source: string }
+
+const NAME_SYS = [
+  '给这段 agent 会话摘要起一个技能名。只输出名字本身：小写字母/数字/连字符，kebab-case，≤40 字符。',
+  '概括会话里最具代表性的可复用主题（如 git-worktree-review、api-auth-troubleshoot）。不要任何解释。',
+].join('\n')
+
+const JUDGE_SYS = [
+  '你是会话沉淀判定器。读一段 agent 会话摘要，判断其中的做法是否值得沉淀成可复用技能（SKILL.md）。',
+  '值得沉淀：非平凡的、可复用的操作流程/工具用法/排障套路（反复会出现的场景）。',
+  '不值得：一次性问答、闲聊、简单查询、纯阅读无操作产出、已在常识内的操作。',
+  '只输出一行 JSON：{"should":true|false,"name":"kebab-case-建议技能名","reason":"一句中文理由"}',
+  'name 只用小写字母数字连字符，≤40 字符；不值得时 name 给空串。',
+].join('\n')
+
+function parseJudge(text: string): { should: boolean; name: string; reason: string } | undefined {
+  const t = text.trim().replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```\s*$/, '').trim()
+  const m = t.match(/\{[\s\S]*\}/)
+  if (!m) return undefined
+  try {
+    const j = JSON.parse(m[0]) as { should?: unknown; name?: unknown; reason?: unknown }
+    const name = typeof j.name === 'string' ? j.name.trim() : ''
+    return {
+      should: j.should === true,
+      name: /^[a-z0-9][a-z0-9-]{0,63}$/.test(name) ? name : '',
+      reason: typeof j.reason === 'string' ? j.reason.slice(0, 200) : '',
+    }
+  } catch { return undefined }
+}
+
+export interface AutoDeps {
+  getConfig: () => Config
+  repo: SkillRepo
+  stateFile: string
+  resolveChat: () => Promise<ResolvedChat | undefined>
+}
+
+let ticking = false
+
+/** 定时 tick：扫最近会话 → judge → auto 直接沉淀 / candidate 进队列。 */
+export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): Promise<{ judged: number; note?: string }> {
+  if (ticking) return { judged: 0, note: '上一次 tick 仍在执行' }
+  ticking = true
+  try {
+    const config = deps.getConfig()
+    const force = opts?.force === true
+    if (!config.enabled || (!force && config.autoDistillIntervalMs <= 0) || config.sessionsDir === '') return { judged: 0, note: '自动沉淀未启用' }
+    const resolved = await deps.resolveChat()
+    if (resolved === undefined) return { judged: 0, note: '沉淀模型未配置' }
+    const state = await loadAutoState(deps.stateFile)
+    const sessions = await listSessions(config.sessionsDir, Math.max(1, config.autoDistillMaxSessions))
+    const fresh = sessions.filter(s => state.processed[s.id] === undefined && Date.now() - s.createdAt > 2 * 60 * 1000)
+    let judged = 0
+    for (const s of fresh) {
+      judged++
+      const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+      try {
+        const t = await transcript(s.file, config.maxTranscriptChars)
+        if (t.events < 3) {
+          state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'skip', detail: '会话太短' }
+          pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', detail: '会话太短' })
+          continue
+        }
+        const judge = parseJudge(await resolved.chat(JUDGE_SYS, t.text, 0.1))
+        if (judge === undefined) throw new Error('judge 返回无法解析')
+        if (!judge.should || judge.name === '') {
+          state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'skip', detail: judge.reason }
+          pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', detail: judge.reason })
+        } else {
+          const exists = (await deps.repo.list()).some(e => e.name === judge.name)
+          if (exists || state.candidates.some(c => c.name === judge.name)) {
+            state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'skip', name: judge.name, detail: '同名技能已存在' }
+            pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', name: judge.name, detail: '同名技能已存在' })
+          } else if (config.autoDistillMode === 'auto') {
+            const body = await callDistillModel(resolved.chat, t.text, judge.name)
+            const r = await saveSkill(deps.repo, config.repoDir, judge.name, body)
+            if (!r.ok) throw new Error(r.message)
+            deps.repo.invalidate()
+            state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason }
+            pushEvent(state, { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason })
+          } else {
+            state.candidates.unshift({ sessionId: s.id, name: judge.name, reason: judge.reason, at: now })
+            if (state.candidates.length > 50) state.candidates.length = 50
+            state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'candidate', name: judge.name, detail: judge.reason }
+            pushEvent(state, { at: now, sessionId: s.id, verdict: 'candidate', name: judge.name, detail: judge.reason })
+          }
+        }
+      } catch (e) {
+        state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'error', detail: String(e).slice(0, 200) }
+        pushEvent(state, { at: now, sessionId: s.id, verdict: 'error', detail: String(e).slice(0, 200) })
+      }
+    }
+    // processed 表防膨胀：只留最近 500 条
+    const keys = Object.keys(state.processed)
+    if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete state.processed[k]
+    await saveAutoState(deps.stateFile, state)
+    // tick 摘要：verdict 分布（细节在面板时间线/events，日志只记计数）
+    const counts: Record<string, number> = {}
+    for (const ev of Object.values(state.processed)) counts[ev.verdict] = (counts[ev.verdict] ?? 0) + 1
+    logEvent(judged > 0 ? 'info' : 'debug', 'auto.tick', {
+      judged, fresh: fresh.length, candidates: state.candidates.length,
+      saved: counts.saved ?? 0, candidate: counts.candidate ?? 0, skip: counts.skip ?? 0, error: counts.error ?? 0, submitted: counts.submitted ?? 0,
+    })
+    return { judged }
+  } finally { ticking = false }
+}
+
+/** 候选操作：approve = 成稿入仓；dismiss = 移除。 */
+export async function candidateOp(deps: AutoDeps, op: 'approve' | 'dismiss', sessionId: string, name: string): Promise<{ ok: boolean; message: string }> {
+  const state = await loadAutoState(deps.stateFile)
+  const idx = state.candidates.findIndex(c => c.sessionId === sessionId && c.name === name)
+  if (idx < 0) return { ok: false, message: '候选不存在（可能已处理）' }
+  const cand = state.candidates[idx]
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+  if (op === 'dismiss') {
+    state.candidates.splice(idx, 1)
+    pushEvent(state, { at: now, sessionId, verdict: 'skip', name, detail: '候选被忽略' })
+    await saveAutoState(deps.stateFile, state)
+    logEvent('info', 'auto.candidate', { op: 'dismiss', name, sessionId: sessionId.slice(0, 24) })
+    return { ok: true, message: '已忽略候选 ' + name }
+  }
+  const config = deps.getConfig()
+  const resolved = await deps.resolveChat()
+  if (resolved === undefined) return { ok: false, message: '沉淀模型未配置' }
+  const sess = await resolveSession(config.sessionsDir, cand.sessionId)
+  if (sess === undefined) return { ok: false, message: '会话文件找不到了：' + cand.sessionId }
+  const t = await transcript(sess.file, config.maxTranscriptChars)
+  const body = await callDistillModel(resolved.chat, t.text, cand.name)
+  const r = await saveSkill(deps.repo, config.repoDir, cand.name, body)
+  if (!r.ok) return { ok: false, message: r.message }
+  deps.repo.invalidate()
+  state.candidates.splice(idx, 1)
+  state.processed[cand.sessionId] = { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' }
+  pushEvent(state, { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' })
+  await saveAutoState(deps.stateFile, state)
+  logEvent('info', 'auto.candidate', { op: 'approve', name: cand.name, sessionId: cand.sessionId.slice(0, 24) })
+  return { ok: true, message: '已采纳并入仓：' + (r.path ?? cand.name) }
+}
+
+/** 会话内一键提交：跳过 should 判定，judge 只用来起名（可选 name 覆盖）。 */
+export async function submitSession(deps: AutoDeps, sessionSel: string, nameOpt?: string): Promise<{ ok: boolean; message: string; name?: string; path?: string }> {
+  const config = deps.getConfig()
+  const resolved = await deps.resolveChat()
+  if (resolved === undefined) return { ok: false, message: '沉淀模型未配置（设置里选沉淀模型，或配 ~/.skillclaw/config.yaml 的 llm 段）' }
+  const sess = await resolveSession(config.sessionsDir, sessionSel)
+  if (sess === undefined) return { ok: false, message: '找不到会话：' + sessionSel }
+  const t = await transcript(sess.file, config.maxTranscriptChars)
+  if (t.events < 3) return { ok: false, message: '会话内容太少，没有可沉淀的操作。' }
+  let name = (nameOpt ?? '').trim()
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
+    const suggested = (await resolved.chat(NAME_SYS, t.text, 0.1)).trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
+    name = /^[a-z0-9][a-z0-9-]{0,63}$/.test(suggested) ? suggested : ''
+  }
+  if (name === '') return { ok: false, message: '自动起名失败，请显式给 name。' }
+  const body = await callDistillModel(resolved.chat, t.text, name)
+  const r = await saveSkill(deps.repo, config.repoDir, name, body)
+  if (!r.ok) return { ok: false, message: r.message }
+  deps.repo.invalidate()
+  const state = await loadAutoState(deps.stateFile)
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+  state.processed[sess.id] = { at: now, sessionId: sess.id, verdict: 'submitted', name, detail: '会话内提交' }
+  state.candidates = state.candidates.filter(c => c.sessionId !== sess.id)
+  pushEvent(state, { at: now, sessionId: sess.id, verdict: 'submitted', name, detail: '会话内提交' })
+  await saveAutoState(deps.stateFile, state)
+  logEvent('info', 'auto.submit', { name, sessionId: sess.id.slice(0, 24), events: t.events })
+  return { ok: true, message: '已沉淀 ' + name + ' → ' + (r.path ?? ''), name, path: r.path }
+}

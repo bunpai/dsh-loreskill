@@ -1,0 +1,186 @@
+/**
+ * distill —— 会话沉淀为 skill，稳定部分结晶为 CLI。
+ *
+ * saveSkill()    校验名字 → 重名告警 → 原子写 <repoDir>/<name>/SKILL.md。
+ * crystallize()  已有 skill 上建 scripts/cli.py argparse 脚手架（幂等）。
+ */
+
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { expandHome, type SkillRepo } from './repo.js'
+
+const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+export async function saveSkill(repo: SkillRepo, repoDir: string, name: string, body: string): Promise<{ ok: boolean; message: string; path?: string }> {
+  if (!SKILL_NAME_RE.test(name)) {
+    return { ok: false, message: '技能名 ' + JSON.stringify(name) + ' 不合法：须小写字母/数字/连字符开头。' }
+  }
+  const existing = await repo.list()
+  if (existing.some(e => e.name === name)) {
+    return { ok: false, message: '技能 ' + JSON.stringify(name) + ' 已存在：' + existing.find(e => e.name === name)?.dir }
+  }
+  if (!/^---[\s\S]*name:/.test(body.trim())) {
+    return { ok: false, message: 'body 须以 --- frontmatter 开头且含 name: 字段。' }
+  }
+  const root = expandHome(repoDir)
+  const dir = path.join(root, name)
+  try { const st = await stat(dir); if (st.isDirectory()) return { ok: false, message: '目录已存在：' + dir } } catch { /* 可写 */ }
+  await mkdir(dir, { recursive: true })
+  const target = path.join(dir, 'SKILL.md')
+  const tmp = target + '.dsh-skillclaw.tmp'
+  const content = body.trimEnd() + '\n'
+  await writeFile(tmp, content, 'utf8')
+  await rename(tmp, target)
+  return { ok: true, message: '已沉淀 ' + name + ' → ' + target + '（' + content.length + ' 字符）。约 10s 后 list/search 可见。', path: target }
+}
+
+/**
+ * callDistillModel —— 用配置的 OpenAI 兼容 chat 端点把会话摘要成稿为 SKILL.md。
+ * 返回模型原文（预期以 --- frontmatter 开头）；网络/格式错误都抛异常由上层信封。
+ */export interface DistillLlm {
+  baseURL: string
+  model: string
+  apiKeyEnv?: string
+  /** 直接给 key（SkillClaw config.yaml 的 api_key 就是这种） */
+  apiKey?: string
+  /** 'responses' 走 /responses 输入格式；其余走 /chat/completions */
+  apiMode?: string
+}
+
+/**
+ * readSkillclawLlmConfig —— distill 未显式配置时，回退读 SkillClaw 自己的
+ * ~/.skillclaw/config.yaml 的 llm 段（api_base/model_id/api_key/api_mode），
+ * 与 SkillClaw evolve 引擎共用同一个模型端点。YAML-lite 只取 llm: 块下简单键值。
+ */
+export async function readSkillclawLlmConfig(): Promise<DistillLlm | undefined> {
+  try {
+    const text = await readFile(expandHome('~/.skillclaw/config.yaml'), 'utf8')
+    const m = text.match(/^llm:[ \t]*\n((?:[ \t]+\S[^\n]*\n?)+)/m)
+    if (!m) return undefined
+    const pick = (k: string): string => {
+      const v = m[1].match(new RegExp('^[ \\t]*' + k + ':[ \\t]*([^\\n]*)$', 'm'))?.[1] ?? ''
+      return v.trim().replace(/^['\"](.*)['\"]$/, '$1')
+    }
+    const baseURL = pick('api_base')
+    const model = pick('model_id') !== '' ? pick('model_id') : pick('model')
+    if (baseURL === '' || model === '') return undefined
+    const apiKey = pick('api_key')
+    const apiMode = pick('api_mode')
+    return { baseURL, model, ...(apiKey !== '' ? { apiKey } : {}), ...(apiMode !== '' ? { apiMode } : {}) }
+  } catch { return undefined }
+}
+
+/**
+ * callDistillModel —— 用 OpenAI 兼容端点把会话摘要成稿为 SKILL.md。
+ * apiMode='responses' 时按 /responses 输入格式发（SkillClaw config 常见配置）；
+ * 其余走 /chat/completions。返回模型原文（预期以 --- frontmatter 开头）。
+ */
+/**
+ * callChat —— 公共单轮对话调用：apiMode='responses' 走 /responses 输入格式，
+ * 其余走 /chat/completions。返回模型文本原文（不剥围栏）。
+ */
+let credRefsCache: { file: string; refs: Record<string, string> } | undefined
+
+/** API key 解析：apiKey 直给 → 进程环境变量 → DSH .credentials.yaml 的 refs 段。 */
+async function resolveApiKey(llm: DistillLlm): Promise<string | undefined> {
+  if (llm.apiKey !== undefined && llm.apiKey !== '') return llm.apiKey
+  const envName = llm.apiKeyEnv ?? ''
+  if (envName !== '') {
+    const k = process.env[envName]
+    if (k !== undefined && k !== '') return k
+  }
+  const home = process.env.DSH_HOME ?? expandHome('~/.dsh')
+  const file = home + '/.credentials.yaml'
+  if (credRefsCache === undefined || credRefsCache.file !== file) {
+    const refs: Record<string, string> = {}
+    try {
+      const text = await readFile(file, 'utf8')
+      const m = text.match(/^refs:[ \t]*\n((?:[ \t]+\S[^\n]*\n?)+)/m)
+      if (m) {
+        for (const ln of m[1].split('\n')) {
+          const kv = ln.match(/^[ \t]*(\S+):[ \t]*([^\n]*)$/)
+          if (kv) refs[kv[1]] = kv[2].trim().replace(/^['\"](.*)['\"]$/, '$1')
+        }
+      }
+    } catch { /* 文件缺失 → 空表 */ }
+    credRefsCache = { file, refs }
+  }
+  return envName !== '' ? credRefsCache.refs[envName] : undefined
+}
+
+export async function callChat(llm: DistillLlm, sys: string, user: string, temperature = 0.3): Promise<string> {
+  const base = expandHome(llm.baseURL).replace(/\/+$/, '')
+  const hasVer = /\/v\d+$/.test(base)
+  const responses = llm.apiMode === 'responses'
+  const url = hasVer ? base + (responses ? '/responses' : '/chat/completions')
+    : base + '/v1' + (responses ? '/responses' : '/chat/completions')
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  const key = await resolveApiKey(llm)
+  if (key !== undefined && key !== '') headers['authorization'] = 'Bearer ' + key
+  const body = responses
+    ? { model: llm.model, input: [{ role: 'system', content: sys }, { role: 'user', content: user }], stream: false }
+    : { model: llm.model, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], temperature, stream: false }
+  const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
+  if (!r.ok) throw new Error('distill endpoint HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200))
+  const j = await r.json() as {
+    choices?: { message?: { content?: string } }[]
+    output_text?: string
+    output?: { content?: { type?: string; text?: string }[] }[]
+  }
+  const text = responses
+    ? (j.output_text ?? (j.output ?? []).flatMap(o => o.content ?? []).filter(c => c.type === 'output_text' && typeof c.text === 'string').map(c => c.text ?? '').join(''))
+    : (j.choices?.[0]?.message?.content ?? '')
+  if (text.trim() === '') throw new Error('distill endpoint 返回空内容')
+  return text.trim()
+}
+
+/** 统一对话调用：DSH 目录路由或裸端点各自实现成这个形状。 */
+export type ChatFn = (sys: string, user: string, temperature?: number) => Promise<string>
+
+export async function callDistillModel(
+  chat: ChatFn,
+  transcriptText: string,
+  skillName: string,
+  instruction?: string,
+): Promise<string> {
+  const sys = [
+    '你是技能沉淀助手。把一段 agent 会话摘要提炼成一份可复用的 SKILL.md。',
+    '硬性要求：',
+    '- 只输出 SKILL.md 正文本身，不要任何前后缀解释或 markdown 围栏。',
+    '- 必须以 --- 开头的 YAML frontmatter 起头，含 name: ' + skillName + ' 和一行 description:（说明什么时候该用这个技能）。',
+    '- frontmatter 之后是 Markdown 正文：触发场景、操作步骤、关键命令（逐字保留，能直接复制执行）、注意事项。',
+    '- 只提炼会话里真实出现过、被验证有效的做法；不要虚构没试过的步骤。',
+    '- 命令写全路径/全参数，参数化的位置用 <占位> 标出。',
+  ].join('\n')
+  const user = (instruction !== undefined && instruction !== '' ? '额外要求：' + instruction + '\n\n' : '') + '会话摘要：\n' + transcriptText
+  const text = await chat(sys, user)
+  const fence = /^```(?:markdown|md|yaml)?\s*\n?/
+  const fenceEnd = /\n?```\s*$/
+  return text.replace(fence, '').replace(fenceEnd, '').trim()
+}
+
+const CLI_SCAFFOLD = "#!/usr/bin/env python3\n\"\"\"<NAME> —— 固化 CLI。由 dsh-skillclaw crystallize 生成。\n\n把 skill 里稳定、可重复的命令固化成子命令；模型只需\n  python3 scripts/cli.py <subcommand> [args]\n调用，不再复述长命令。\n\"\"\"\nimport argparse\nimport sys\n\n\ndef cmd_example(args: argparse.Namespace) -> int:\n    \"\"\"示例子命令：替换成你的固化操作。\"\"\"\n    print(\"example subcommand, arg =\", args.arg)\n    return 0\n\n\ndef main() -> int:\n    p = argparse.ArgumentParser(prog=\"<NAME>\")\n    sub = p.add_subparsers(dest=\"cmd\", required=True)\n\n    s = sub.add_parser(\"example\", help=\"示例子命令\")\n    s.add_argument(\"arg\", nargs=\"?\", default=\"\")\n    s.set_defaults(func=cmd_example)\n\n    args = p.parse_args()\n    return args.func(args)\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+
+export async function crystallize(repo: SkillRepo, name: string): Promise<{ ok: boolean; message: string; cliPath?: string }> {
+  const entries = await repo.list()
+  const entry = entries.find(e => e.name === name)
+  if (!entry) return { ok: false, message: '技能 ' + JSON.stringify(name) + ' 不在仓里。先 skillclaw save 沉淀。' }
+  const scriptsDir = path.join(entry.dir, 'scripts')
+  const cliPath = path.join(scriptsDir, 'cli.py')
+  let existed = false
+  try { const st = await stat(cliPath); existed = st.isFile() } catch {}
+  if (!existed) {
+    await mkdir(scriptsDir, { recursive: true })
+    const tmp = cliPath + '.dsh-skillclaw.tmp'
+    await writeFile(tmp, CLI_SCAFFOLD.replaceAll('<NAME>', name), 'utf8')
+    await rename(tmp, cliPath)
+  }
+  const skill = await readFile(path.join(entry.dir, 'SKILL.md'), 'utf8')
+  const hasScriptsRef = /scripts\/cli\.py/.test(skill)
+  return {
+    ok: true, cliPath,
+    message: (existed ? 'cli.py 已存在（未覆盖）：' : '已生成脚手架：') + cliPath + '\n\n' +
+      '下一步：1) 把固定命令搬进 scripts/cli.py 子命令；2) SKILL.md 正文把那段换成一行 python3 scripts/cli.py <cmd>；3) frontmatter status 改 cli（可选）。' +
+      (hasScriptsRef ? '（SKILL.md 已引用 cli.py）' : '（SKILL.md 尚未引用 cli.py）'),
+  }
+}

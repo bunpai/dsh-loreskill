@@ -1,0 +1,14 @@
+# dshx 插件描述文件
+id: dsh-skillclaw
+entry: src/index.ts
+marker: "[dsh-skillclaw] loaded"
+kind: plugin
+hotReload:
+  artifacts:
+    - src/index.ts
+    - src/config.ts
+    - src/schema.ts
+    - src/repo.ts
+    - src/search.ts
+    - src/stats.ts
+    - src/tool.ts

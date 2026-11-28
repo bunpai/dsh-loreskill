@@ -1,0 +1,65 @@
+{
+  "name": "dsh-skillclaw",
+  "version": "0.1.0-beta.1",
+  "description": "DSH plugin: progressive disclosure of a SkillClaw shared skill repo via a single search/list/load tool, with usage telemetry back into skill_stats.json.",
+  "type": "module",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/bunpai/dsh-skillclaw.git" },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./src/client/index.ts",
+      "default": "./lib/client/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "src",
+    "lib",
+    "dshx.yml",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.14.0",
+    "dsh": ">=0.2.0-rc.2 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.2.2",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.0-rc.2 <0.2.2",
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.2.2",
+    "@deepseek-ai/schemastery": "^3.18.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "skillclaw",
+    "skills"
+  ]
+}

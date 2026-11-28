@@ -1,0 +1,171 @@
+# dsh-skillclaw
+
+把 SkillClaw 共享技能仓接入 DSH 的插件：**渐进式披露**（技能不进常驻 catalog，
+agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scripts/cli.py 脚手架）。
+
+对齐 qwenpaw 的"skill 仓库"路线：不写 LLM 代理配置，只做技能目录 + 遥测闭环。
+
+## 机制
+
+- 注册一个 `skillclaw` 工具，8 个 action（见下表）
+- 技能不进 catalog（不占常驻上下文），agent 按相关性 search 后 load 正文
+- `load` 每次回写 `skill_stats.json`（`inject_count+1` + `last_injected_at`，
+  新条目 `effectiveness=0.5` 与 SkillClaw `record_injection` 中性先验一致），
+  SkillClaw 的 push 质量门 / 演化回路照常工作
+- `save` / `crystallize` 把主 agent 提炼的结果落盘为技能草稿 + CLI 脚手架，
+  供 skillclaw push/pull 双向同步回 SkillClaw 仓
+
+## 工具动作
+
+| action | 必填 | 说明 |
+|---|---|---|
+| `list` | — | 列出仓内全部技能（name + description + score 无） |
+| `search` | `query` | 按相关性排 top-k（`k` 参数，默认 topK=5）；keyword 或 embedding 模式 |
+| `load` | `name` | 载入技能正文（`maxBodyChars` 截断）+ resources 清单，记一次 inject |
+| `sessions` | — | 列出 sessionsDir 下的会话（id/时间/cwd/preset/大小），时间倒序 |
+| `transcript` | `name` | 会话浓缩为 USER/ASSISTANT/CALLS/TOOL-ERR/TURN-END 摘要（`maxTranscriptChars` 截断）。`name` 接受：`last`、完整 id、裸 UUID、id 前缀 |
+| `save` | `name` `body` | 把提炼好的 SKILL.md 全文原子写入 `<repoDir>/<name>/`（名校验 + 重名拒绝） |
+| `distill` | `name` | 一键成稿：transcript 压缩会话 → 调沉淀模型写 SKILL.md → save。可选 `session`（id 前缀/last，默认 last）、`instruction`（额外要求）。模型来源见"沉淀模型回退链" |
+| `crystallize` | `name` | 幂等生成 `scripts/cli.py` argparse 脚手架 + 改写指引（技能不存在则报错提示先 save） |
+
+## 配置
+
+`cordis.patch.yml` 同 id 覆写（见"已知坑"）：
+
+```yaml
+- id: dsh-skillclaw
+  config:
+    repoDir: ~/.skillclaw/local-share/default/skills   # SkillClaw 共享仓 skills/
+    statsFile: ~/.hermes/skills/skill_stats.json       # 空串=不记遥测
+    sessionsDir: ~/.dsh/sessions                       # DSH 会话落盘目录
+    topK: 5
+    maxBodyChars: 12000
+    maxTranscriptChars: 16000
+    includeBodyInSearch: true                          # 词法检索是否计入正文
+    retrieval: bm25                                    # bm25(默认) | embedding | keyword(旧)
+    embeddingBaseURL: http://127.0.0.1:8999/v1         # 本地 omlx（OpenAI 兼容）
+    embeddingModel: Qwen3-Embedding-0.6B-4bit-DWQ      # 4B 全量超 omlx 内存上限用量化版
+    embeddingApiKeyEnv: OMLX_API_KEY                   # 读环境变量，不存明文（omlx key 在 ~/.omlx/settings.json）
+    rescanIntervalMs: 10000
+    distillProvider: ''                              # 沉淀成稿 provider（DSH 模型目录 id；空=回退 config.yaml）
+    distillModel: ''                                 # 沉淀成稿模型（DSH 模型目录 id；空=回退）
+    autoDistillIntervalMs: 0                         # 自动沉淀扫描间隔；0=关闭，最小 60000
+    autoDistillMode: candidate                       # candidate=人工采纳(默认) | auto=直接入仓
+    autoDistillMaxSessions: 5                        # 每 tick 最多扫描的最近会话数
+```
+
+## 自动沉淀（evolve 式管道）
+
+- 开 `autoDistillIntervalMs` 后插件每 tick 扫最近 N 个会话：太短的跳过 → 沉淀模型 judge（值得沉淀？名字？理由？）→ `autoDistillMode` 决定**进候选队列**（面板「沉淀日志」页签采纳/忽略）或**直接入仓**。
+- 已判过的会话记录在 `auto-distill.json`（用户层配置旁），不会重复判定；面板时间线有独立的自动沉淀事件流。
+- **会话内提交**：让主 agent 调 `skillclaw distill`（成稿入仓）或 API `POST {auto:{op:'submit',sessionId}}`（跳过 judge 直接成稿，可选 name）。
+- API：`GET ?view=candidates`；`POST {auto:{op:'approve'|'dismiss'|'tick'|'submit', sessionId?, name?}}`（tick 为手动触发一次扫描）。
+- API key 解析链：`apiKey` 直给 → 进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段（宿主 provider 存的 key 也能复用）。
+
+### 沉淀模型回退链
+
+`action=distill` 的模型来源按序：
+
+1. 插件配置 `distillProvider` + `distillModel`——走 **DSH 模型目录**（与主会话/顾问插件同一份目录，设置页下拉选择），调用走 `ctx.llm.stream`，provider 的 key/端点由宿主管；
+2. 都空 → 读 `~/.skillclaw/config.yaml` 的 `llm` 段（`api_base`/`model_id`/`api_key`/`api_mode`）——与 SkillClaw 引擎共用同一个模型配置；裸端点 key 解析链：apiKey 直给 → 环境变量 → `.credentials.yaml` 的 `refs:` 段；
+3. 还没有 → distill 报可读错误，沉淀流程退回 `transcript` + `save`（主 agent 用自己的模型写 SKILL.md，始终可用）。
+
+注意：插件**不调用** SkillClaw 的 evolve_server 管道（session_judge/summarizer/skill_verifier 是上游服务内管道），沉淀成稿只借它的模型配置，理解/提炼发生在 distill 模型或主 agent 自身。
+
+## 设置卡片（settings.section）
+
+设置弹窗左侧导航多一个 **SkillClaw** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。
+
+三层配置合成（与 dsh-mastermind 相反，用户拍板版）：
+
+- **默认**（config.ts DEFAULT_CONFIG）→ **组合层**（cordis.patch.yml config:，仅作初始值）→ **用户层**（<DSH_HOME|~/.dsh>/skillclaw/settings.json，GUI 写回，最高优先）。
+- 全字段可编辑、无锁定。patch 只在用户层没存过某键时提供初始值；卡片回读的即合成后生效值。
+- 注意：保存一次会把卡片上全部有效值写进用户层——之后 patch 再改这些键不生效（GUI 是主）；要恢复 patch 生效就删 settings.json。
+- 保存走 POST /api/dsh-skillclaw（{config}）→ sanitizeUserConfig 白名单+类型校验，未知键剥到 ignored 并在界面回显 → writeUserConfigSync 落盘 → 活应用（repo.configure 换根即失效缓存）。重启后从用户层恢复。
+
+## 面板（client 半）
+
+左侧栏「全局面板」里多一个 **SkillClaw** 入口 → 打开全局 main 面板页：
+
+- 技能表格：名称 / 描述 / 资源目录 / **加载次数**（读 statsFile 的 inject_count）。
+- 过滤框客户端过滤；**刷新**按钮走 host API 重新拉表（repo 有 10s 重扫缓存）。
+- 点行展开 → `GET /api/dsh-skillclaw?view=load&name=X` 拉 SKILL.md 正文预览（截 4000 字）。
+
+数据通道 `src/api.ts`：`ctx.inject(['webServer'])` 挂 `/api/dsh-skillclaw`
+（?view=list|load），`trustedRequest` 只信回环 + 同源。client 代码在
+`src/client/`，构建时转 CJS 装进 `window.__ModuleLoader__` 壳（照
+dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
+
+## 安装
+
+### 从 GitHub 安装（推荐，跨机器）
+
+在目标机器的某个 profile 里（以 headless 为例；desktop 走 GUI 插件管理）：
+
+```bash
+dsh plugin --profile <profile> add "github:bunpai/dsh-skillclaw#v0.1.0-beta.1"
+# 再把 "dsh-skillclaw" 加进该 profile package.json 的 dsh.profile.bundles 数组，然后：
+dsh plugin --profile <profile> install
+```
+
+pin 到 tag（`#v0.1.0-beta.1`）拿到的是 beta 定格；追新用 `#main`。
+prebuilt `lib/` 已提交进仓，github: 安装**不需要**在目标机器上构建。
+
+### 本地开发安装
+
+```bash
+git clone https://github.com/bunpai/dsh-skillclaw.git
+cd dsh-skillclaw && npm install && node scripts/build.mjs   # tsc transpile → lib/
+dsh plugin --profile <profile> add "link:$(pwd)"
+# 手动把 "dsh-skillclaw" 加进该 profile package.json 的 dsh.profile.bundles，然后：
+dsh plugin --profile <profile> install
+```
+
+## 日志与诊断
+
+插件运行日志写在 **`<DSH_HOME|~/.dsh>/logs/skillclaw/skillclaw.jsonl`**（JSONL，
+超 512 KiB 轮转成 `.1` 只留一代）。记的是元数据——插件加载横幅（版本/平台/生效
+配置/关键路径）、每次工具调用的动作/成败/耗时、自动沉淀 tick 摘要、候选与提交操作、
+API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
+
+排障时不用手动翻文件：设置 → SkillClaw 卡片底部 **「复制诊断信息」** 一键复制
+版本、生效配置、用户层、路径和日志尾部 100 行，粘贴发给开发者即可（内容可自查，
+无敏感信息）。等价 API：`GET /api/dsh-skillclaw?view=diag`。
+
+## 已知坑（实测踩过）
+
+1. **patch 分层整体替换**：包内 `cordis.patch.yml` → profile patch → home patch
+   （`~/.dsh/` 或 `$DSH_HOME/`），**同 id 的 config 后者整体覆盖，不是深合并**。
+   在 profile 层配了 `repoDir` 又在 home 层只写 `statsFile`，会把 repoDir 顶回默认。
+2. **沙箱**：插件进程与 agent 同走 workspace-write，写 `~/.skillclaw` 这类工作区外
+   路径会被 EPERM——测试把 `repoDir`/`sessionsDir`/`statsFile` 指到 `/tmp`；
+   live 要写入共享仓需用户批准或放宽该目录。
+3. **lossless-JSON**：工具返回值里任何 `undefined` 字段会被 harness 整包拒收，
+   且报错不含真正错误信息——所有可选字段必须条件展开。
+4. **embedding 依赖本地 omlx**：`retrieval: embedding` 且 omlx 未启动时
+   每次 search 会走 HTTP 超时（30s）再回落 bm25——查询变慢但不断路。Qwen3-Embedding-4B
+   全量（7.87GB）超 omlx 默认内存上限，实测用 0.6B-4bit-DWQ（dim=1024，~2s）。
+   omlx API key 在 `~/.omlx/settings.json` 的 `api_key` 字段。
+
+## 测试脚本（scripts/）
+
+| 脚本 | 覆盖 |
+|---|---|
+| `smoke.mjs` | list/search/load 基础冒烟 |
+| `smoke-stats.mjs` | stats 落盘 schema |
+| `test-real-merge.mjs` | 与真实 ~/.hermes/skills/skill_stats.json 合并（不丢字段） |
+| `test-concurrent-stats.mjs` | 20 并发 inject 的读-改-写表现（丢更新但 JSON 完整，与上游一致） |
+| `test-distill.mjs` | sessions/transcript/save/crystallize 全链路单测 |
+| `test-bm25.mjs` | keyword/BM25/embedding 三模式排序对比 + 宕机回退（需 OMLX_API_KEY） |
+| `test-save-crys.mjs` | save→crystallize 缓存链 + 缺失名错误路径 |
+| `test-edge.mjs` | repoDir 缺失等边界 |
+| `e2e-*.sh` | 隔离 `DSH_HOME=/tmp/...` 的 headless 真实 agent 端到端 |
+
+## SkillClaw 侧约定（本地 0.4.0 + 用户改动版）
+
+- 共享仓实体：`<name>/SKILL.md` + `versions/`（本插件忽略 versions/）
+- 遥测消费端：`skill_manager.py` `retrieve()` 按 embedding×effectiveness 加权 /
+  template 按 effectiveness 排序；`push` 质量门
+  `push_min_injections=5` / `push_min_effectiveness=0.3`（`--no-filter` 可绕）
+- 会话演化数据另走 `record_dir` 下 `conversations.jsonl`/`prm_scores.jsonl`
+  （本插件暂未产出，如需接演化回路见会话压缩纪要）

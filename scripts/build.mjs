@@ -1,0 +1,121 @@
+// build —— dsh-skillclaw 本地构建（无打包器、无 Bun 依赖）。
+// 产出（对齐 package.json exports "types/default" 与 main）：
+//   lib/**/*.js + **/*.d.ts —— host 半：逐文件 TypeScript 转译（ESNext，
+//     import 保留 .js 相对引用，NodeNext 形状），@deepseek-ai/* 由宿主
+//     profile workspace 提供运行时；
+//   lib/client/index.js      —— client 半：src/client/** 逐文件 CJS 转译后
+//     装进 window.__ModuleLoader__ 壳 + 极简相对路径 require 表（照
+//     dsh-mastermind 产物形态；react/react/jsx-runtime/@deepseek-ai/*
+//     透传给宿主 ModuleLoader 的 require）。
+// typescript 来源：本包 node_modules 优先，回退同仓/插件仓依赖。
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+
+const require = createRequire(import.meta.url)
+
+function loadDep(name) {
+  // 解析顺序：DSH_BUILD_DEP_<NAME> 环境变量显式覆盖 → 正常 node 解析
+  // （本包 node_modules 及向上冒泡；clone 后 npm install 即可命中）。
+  const envKey = 'DSH_BUILD_DEP_' + name.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+  if (process.env[envKey]) {
+    try { return require(process.env[envKey]) } catch {}
+  }
+  try { return require(name) } catch {}
+  try { return require(path.resolve(process.cwd(), 'node_modules', name)) } catch {}
+  throw new Error('[dsh-skillclaw] ' + name + ' 不可用：在插件目录跑 npm install（devDependencies 里有 typescript），或设 ' + envKey + ' 指向其安装位置')
+}
+
+const ts = loadDep('typescript')
+const SRC = path.resolve(process.cwd(), 'src')
+const LIB = path.resolve(process.cwd(), 'lib')
+const CLIENT_SRC = path.join(SRC, 'client')
+
+async function walk(dir) {
+  const out = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...await walk(p))
+    else if (/\.tsx?$/.test(entry.name)) out.push(p)
+  }
+  return out
+}
+
+await rm(LIB, { recursive: true, force: true })
+const files = await walk(SRC)
+let jsCount = 0, dtsCount = 0
+const clientModules = []  // { spec, cjs }
+for (const file of files) {
+  const rel = path.relative(SRC, file)
+  const isClient = rel.startsWith('client' + path.sep) || rel.startsWith('client/')
+  const source = await readFile(file, 'utf8')
+  const { outputText, declarationText } = ts.transpileModule(source, {
+    fileName: rel,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2020,
+      module: isClient ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      jsx: ts.JsxEmit.ReactJSX,
+      declaration: true,
+      strict: true,
+      skipLibCheck: true,
+      esModuleInterop: true,
+    },
+  })
+  const outBase = path.join(LIB, rel.replace(/\.tsx?$/, ''))
+  await mkdir(path.dirname(outBase), { recursive: true })
+  if (isClient) {
+    clientModules.push({ spec: './' + path.relative(CLIENT_SRC, file).replace(/\\/g, '/'), cjs: outputText })
+    if (declarationText !== undefined && declarationText !== '') {
+      await writeFile(outBase + '.d.ts', declarationText)
+      dtsCount++
+    }
+  } else {
+    await writeFile(outBase + '.js', outputText)
+    jsCount++
+    if (declarationText !== undefined) {
+      await writeFile(outBase + '.d.ts', declarationText)
+      dtsCount++
+    }
+  }
+}
+
+// client 半：ModuleLoader 壳 + 相对 require 表（host spec 透传给宿主 require）
+const moduleTable = clientModules.map(m =>
+  '    ' + JSON.stringify(m.spec) + ': function (require, module, exports) {\n' + m.cjs + '\n    },'
+).join('\n')
+const clientShell = [
+  'window.__ModuleLoader__.load({',
+  '  id: "dsh-skillclaw",',
+  '  factory: (hostRequire) => {',
+  '    const __modules = {',
+  moduleTable,
+  '    };',
+  '    const __cache = {};',
+  '    const __req = (spec) => {',
+  '      let key = spec;',
+  "      if (spec.startsWith('./')) {",
+  '        if (__modules[spec] === undefined) {',
+  "          for (const ext of ['.ts', '.tsx']) if (__modules[spec + ext] !== undefined) { key = spec + ext; break }",
+  "        }",
+  "        if (__modules[key] === undefined) throw new Error('dsh-skillclaw client: unknown module ' + spec);",
+  '        if (__cache[key] === undefined) {',
+  '          const m = { exports: {} };',
+  '          __modules[key](__req, m, m.exports);',
+  '          __cache[key] = m.exports;',
+  '        }',
+  '        return __cache[key];',
+  '      }',
+  '      return hostRequire(spec);',
+  '    };',
+  "    return __req('./index.ts');",
+  '  },',
+  '});',
+  '',
+].join('\n')
+await mkdir(path.join(LIB, 'client'), { recursive: true })
+await writeFile(path.join(LIB, 'client', 'index.js'), clientShell, 'utf8')
+await writeFile(path.join(LIB, 'client', 'index.d.ts'),
+  'export declare const name: string\nexport declare const inject: string[]\nexport declare function apply(ctx: unknown): void\n', 'utf8')
+
+console.log('[dsh-skillclaw] build: ' + jsCount + ' host js, ' + dtsCount + ' d.ts, client=' + clientModules.length + ' modules → lib/')
