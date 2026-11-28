@@ -11,7 +11,7 @@
 
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import type { SkillEntry } from './repo.js'
-import { renameRetry } from './repo.js'
+import { renameRetry, tmpName } from './repo.js'
 
 interface StatEntry {
   inject_count: number
@@ -28,8 +28,21 @@ function localIsoNow(): string {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
 }
 
+// 进程内按文件串行化：并发 load 的读-改-写会互丢更新（都读 5 都写 6）。
+// 跨进程丢更新与上游 SkillClaw 语义一致，可接受；进程内必须不丢。
+const writeChains = new Map<string, Promise<void>>()
+
 export async function recordInjection(statsFile: string, skill: SkillEntry): Promise<void> {
   if (statsFile.trim() === '') return
+  const prev = writeChains.get(statsFile) ?? Promise.resolve()
+  const next = prev.then(() => recordInjectionInner(statsFile, skill)).catch(() => undefined)
+  writeChains.set(statsFile, next)
+  // 链尾清理防 Map 无限增长
+  void next.finally(() => { if (writeChains.get(statsFile) === next) writeChains.delete(statsFile) })
+  return next
+}
+
+async function recordInjectionInner(statsFile: string, skill: SkillEntry): Promise<void> {
   try {
     let table: Record<string, StatEntry> = {}
     try {
@@ -40,7 +53,7 @@ export async function recordInjection(statsFile: string, skill: SkillEntry): Pro
     cur.inject_count += 1
     cur.last_injected_at = localIsoNow()
     table[skill.name] = cur
-    const tmp = statsFile + '.dsh-skillclaw.tmp'
+    const tmp = tmpName(statsFile)
     await writeFile(tmp, JSON.stringify(table, null, 2) + '\n')
     await renameRetry(tmp, statsFile)
   } catch { /* 静默：不写不记，不炸工具 */ }

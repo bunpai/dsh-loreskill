@@ -32,7 +32,7 @@ function clip(v: unknown, n: number): unknown {
 }
 
 /** 写一条日志。fields 值会被截断（字符串 300 字符）。任何失败静默。 */
-export function logEvent(level: 'info' | 'warn' | 'error', event: string, fields?: Record<string, unknown>): void {
+export function logEvent(level: 'info' | 'warn' | 'error' | 'debug', event: string, fields?: Record<string, unknown>): void {
   try {
     const dir = logDir()
     mkdirSync(dir, { recursive: true })

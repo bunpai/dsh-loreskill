@@ -7,7 +7,7 @@
  * 索引有内存缓存 + rescanIntervalMs 节流全量重扫（目录平铺、文件小，重扫代价可忽略）。
  */
 
-import { readdir, readFile, stat, rename} from 'node:fs/promises'
+import { readdir, readFile, stat, rename, unlink} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -45,14 +45,25 @@ export function expandHome(p: string): string {
   return p
 }
 
+/** 唯一临时文件名：固定 tmp 名在并发写/多进程下互踩（A 写 B 截断 A rename 到半成品）。
+ *  pid+随机串让每次写独立；同一目录保证不跨盘（Windows EXDEV）。 */
+export function tmpName(target: string): string {
+  return target + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 10)
+}
+
 /** Windows 下 AV/索引器会短暂锁住目标文件让 rename EPERM——重试 3 次（100ms 间隔）。
- *  posix 上第一次就成功，代价为零。 */
+ *  posix 上第一次就成功，代价为零。ENOENT（tmp 被外力清掉）重试无意义直接抛。
+ *  最终失败清理 tmp 不留残尸。 */
 export async function renameRetry(tmp: string, target: string): Promise<void> {
   let lastErr: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
-    try { await rename(tmp, target); return } catch (e) { lastErr = e }
+    try { await rename(tmp, target); return } catch (e) {
+      lastErr = e
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') break
+    }
     await new Promise(r => setTimeout(r, 100))
   }
+  try { await unlink(tmp) } catch { /* 清理失败忽略 */ }
   throw lastErr
 }
 

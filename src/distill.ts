@@ -7,7 +7,7 @@
 
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expandHome, type SkillRepo, renameRetry} from './repo.js'
+import { expandHome, type SkillRepo, renameRetry, tmpName} from './repo.js'
 import { mutex } from './gitops.js'
 
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -114,7 +114,7 @@ async function saveSkillImpl(repo: SkillRepo, repoDir: string, name: string, bod
   }
   await mkdir(dir, { recursive: true })
   const target = path.join(dir, 'SKILL.md')
-  const tmp = target + '.dsh-skillclaw.tmp'
+  const tmp = tmpName(target)
   const content = finalBody.trimEnd() + '\n'
   await writeFile(tmp, content, 'utf8')
   await renameRetry(tmp, target)
@@ -149,7 +149,7 @@ export async function scopeSkill(repo: SkillRepo, name: string, scope: string, w
   let cur = ''
   try { cur = await readFile(target, 'utf8') } catch { return { ok: false, message: 'SKILL.md 不可读：' + target } }
   const next = setFrontmatterKeys(cur, kv)
-  const tmp = target + '.dsh-skillclaw.tmp'
+  const tmp = tmpName(target)
   await writeFile(tmp, next, 'utf8')
   await renameRetry(tmp, target)
   const desc = scope === 'workspace' ? 'workspace（绑定 ' + String(kv.workspace) + '）' : 'global'
@@ -202,7 +202,7 @@ export async function readSkillclawLlmConfig(): Promise<DistillLlm | undefined> 
  * callChat —— 公共单轮对话调用：apiMode='responses' 走 /responses 输入格式，
  * 其余走 /chat/completions。返回模型文本原文（不剥围栏）。
  */
-let credRefsCache: { file: string; refs: Record<string, string> } | undefined
+let credRefsCache: { file: string; mtimeMs: number; refs: Record<string, string> } | undefined
 
 /** API key 解析：apiKey 直给 → 进程环境变量 → DSH .credentials.yaml 的 refs 段。 */
 async function resolveApiKey(llm: DistillLlm): Promise<string | undefined> {
@@ -214,7 +214,10 @@ async function resolveApiKey(llm: DistillLlm): Promise<string | undefined> {
   }
   const home = process.env.DSH_HOME ?? expandHome('~/.dsh')
   const file = path.join(home, '.credentials.yaml')
-  if (credRefsCache === undefined || credRefsCache.file !== file) {
+  // 缓存按 mtime+size 失效：运行期改 key（换 provider/轮换）不用重启宿主
+  let curMtime = -1
+  try { curMtime = (await stat(file)).mtimeMs } catch { /* 文件缺失 */ }
+  if (credRefsCache === undefined || credRefsCache.file !== file || credRefsCache.mtimeMs !== curMtime) {
     const refs: Record<string, string> = {}
     try {
       const text = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n')
@@ -226,7 +229,7 @@ async function resolveApiKey(llm: DistillLlm): Promise<string | undefined> {
         }
       }
     } catch { /* 文件缺失 → 空表 */ }
-    credRefsCache = { file, refs }
+    credRefsCache = { file, mtimeMs: curMtime, refs }
   }
   return envName !== '' ? credRefsCache.refs[envName] : undefined
 }
@@ -298,7 +301,7 @@ export async function crystallize(repo: SkillRepo, name: string): Promise<{ ok: 
   try { const st = await stat(cliPath); existed = st.isFile() } catch {}
   if (!existed) {
     await mkdir(scriptsDir, { recursive: true })
-    const tmp = cliPath + '.dsh-skillclaw.tmp'
+    const tmp = tmpName(cliPath)
     await writeFile(tmp, CLI_SCAFFOLD.replaceAll('<NAME>', name), 'utf8')
     await renameRetry(tmp, cliPath)
   }

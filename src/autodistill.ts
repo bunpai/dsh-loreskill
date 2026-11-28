@@ -6,7 +6,7 @@
  * candidates（待人工采纳）、events（时间线事件，面板沉淀日志展示）。
  * 会话内一键提交走 submitSession()：跳过 judge 的 should 判定直接成稿。
  */
-import { renameRetry } from './repo.js'
+import { renameRetry, tmpName} from './repo.js'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Config } from './config.js'
@@ -48,7 +48,7 @@ export async function loadAutoState(file: string): Promise<AutoState> {
 
 async function saveAutoState(file: string, state: AutoState): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true })
-  const tmp = file + '.tmp'
+  const tmp = tmpName(file)
   await writeFile(tmp, JSON.stringify(state, null, 2), 'utf8')
   await renameRetry(tmp, file)
 }

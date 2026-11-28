@@ -54,7 +54,7 @@ export function writeUserConfigSync(user: Partial<Config>): void {
   const file = userConfigPath()
   mkdirSync(dirname(file), { recursive: true })
   // 原子写：直写半截崩溃会毁掉整个用户配置（全平台同理，Windows 上还容易撞文件锁）
-  const tmp = file + '.tmp-' + process.pid
+  const tmp = file + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8)
   writeFileSync(tmp, JSON.stringify(user, null, 2) + '\n', 'utf8')
   try {
     renameSync(tmp, file)
