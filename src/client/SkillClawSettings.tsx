@@ -156,9 +156,7 @@ export function SkillClawSettings() {
         <Num title='仓目录重扫间隔' k='rescanIntervalMs' unit='毫秒' locked={locked.has('rescanIntervalMs')} draft={d} set={set}
           hint='技能清单缓存时间；新增/删除技能最多延迟该时长被看到（默认 10000）。' />
         <Chk title='沉淀后自动 git 提交' k='gitCommit' locked={locked.has('gitCommit')} draft={d} set={set}
-          hint='仓在 git 仓库内时，save/distill/crystallize/scope 写盘后自动 commit 该技能目录（不在仓内则静默跳过）。' />
-        <Chk title='提交后顺带推送远端' k='gitPush' locked={locked.has('gitPush')} draft={d} set={set}
-          hint='commit 成功后 git push（需仓已配远端；失败只记日志不影响沉淀）。' />
+          hint='仓在 git 仓库内时（向上 ≤3 层），save/distill/crystallize/scope 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
       </fieldset>
       <fieldset>
         <legend>检索</legend>

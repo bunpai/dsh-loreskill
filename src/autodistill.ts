@@ -13,13 +13,16 @@ import type { SkillRepo } from './repo.js'
 import { listSessions, resolveSession, transcript } from './session.js'
 import { callDistillModel, saveSkill, type ChatFn } from './distill.js'
 import { gitAutoCommit } from './gitops.js'
-import path from 'node:path'
 import { logEvent } from './log.js'
 
 export interface AutoCandidate { sessionId: string; name: string; reason: string; at: string; scope?: string; workspace?: string }
 export interface AutoEvent {
   at: string
   sessionId: string
+  /** 判定时会话日志字节数（重判基线） */
+  size?: number
+  /** 判定时刻 epoch ms（重判冷却基线） */
+  ts?: number
   verdict: 'saved' | 'candidate' | 'skip' | 'error' | 'submitted'
   name?: string
   detail?: string
@@ -109,7 +112,18 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
     if (resolved === undefined) return { judged: 0, note: '沉淀模型未配置' }
     const state = await loadAutoState(deps.stateFile)
     const sessions = await listSessions(config.sessionsDir, Math.max(1, config.autoDistillMaxSessions))
-    const fresh = sessions.filter(s => state.processed[s.id] === undefined && Date.now() - s.createdAt > 2 * 60 * 1000)
+    // 选取逻辑（顾问审核修正版）：未判过的会话 + 长会话重判——
+    // 早期判 false 后用户继续纠正的会话不应永久漏网：日志较上次判定增长 ≥4KB
+    // 且距上次判定 ≥30min（冷却防高频空转）时重判。增量蒸馏天然幂等：
+    // 同名技能已存在会被 exists 检查拦下。
+    const REJUDGE_GROWTH = 4096, REJUDGE_COOLDOWN = 30 * 60 * 1000
+    const fresh = sessions.filter(s => {
+      if (Date.now() - s.createdAt <= 2 * 60 * 1000) return false
+      const p = state.processed[s.id]
+      if (p === undefined) return true
+      const last = p.ts ?? (typeof p.at === 'string' ? Date.parse(p.at.replace(' ', 'T')) : 0)
+      return s.bytes - (p.size ?? 0) >= REJUDGE_GROWTH && Date.now() - last >= REJUDGE_COOLDOWN
+    })
     let judged = 0
     for (const s of fresh) {
       judged++
@@ -117,19 +131,19 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
       try {
         const t = await transcript(s.file, config.maxTranscriptChars)
         if (t.events < 3) {
-          state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'skip', detail: '会话太短' }
+          state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'skip', detail: '会话太短' }
           pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', detail: '会话太短' })
           continue
         }
         const judge = parseJudge(await resolved.chat(JUDGE_SYS, t.text, 0.1))
         if (judge === undefined) throw new Error('judge 返回无法解析')
         if (!judge.should || judge.name === '') {
-          state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'skip', detail: judge.reason }
+          state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'skip', detail: judge.reason }
           pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', detail: judge.reason })
         } else {
           const exists = (await deps.repo.list()).some(e => e.name === judge.name)
           if (exists || state.candidates.some(c => c.name === judge.name)) {
-            state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'skip', name: judge.name, detail: '同名技能已存在' }
+            state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'skip', name: judge.name, detail: '同名技能已存在' }
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', name: judge.name, detail: '同名技能已存在' })
           } else if (config.autoDistillMode === 'auto') {
             const body = await callDistillModel(resolved.chat, t.text, judge.name)
@@ -141,20 +155,20 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
             deps.repo.invalidate()
             if (config.gitCommit && r.path) {
               const dir = path.dirname(r.path)
-              const note = await gitAutoCommit(dir, 'skillclaw: auto-distill ' + judge.name, [dir], config.gitPush)
+              const note = await gitAutoCommit(dir, 'skillclaw: auto-distill ' + judge.name, [dir])
               if (!/^已提交/.test(note)) logEvent('debug', 'git.skip', { reason: note.slice(0, 120) })
             }
-            state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason }
+            state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'saved', name: judge.name, detail: judge.reason }
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason })
           } else {
             state.candidates.unshift({ sessionId: s.id, name: judge.name, reason: judge.reason, at: now, ...(judge.scope !== '' ? { scope: judge.scope } : {}), ...(s.cwd !== '' ? { workspace: s.cwd } : {}) })
             if (state.candidates.length > 50) state.candidates.length = 50
-            state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'candidate', name: judge.name, detail: judge.reason }
+            state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'candidate', name: judge.name, detail: judge.reason }
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'candidate', name: judge.name, detail: judge.reason })
           }
         }
       } catch (e) {
-        state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'error', detail: String(e).slice(0, 200) }
+        state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'error', detail: String(e).slice(0, 200) }
         pushEvent(state, { at: now, sessionId: s.id, verdict: 'error', detail: String(e).slice(0, 200) })
       }
     }
@@ -202,7 +216,7 @@ export async function candidateOp(deps: AutoDeps, op: 'approve' | 'dismiss', ses
   deps.repo.invalidate()
   if (config.gitCommit && r.path) {
     const dir = path.dirname(r.path)
-    await gitAutoCommit(dir, 'skillclaw: approve ' + cand.name, [dir], config.gitPush)
+    await gitAutoCommit(dir, 'skillclaw: approve ' + cand.name, [dir])
   }
   state.candidates.splice(idx, 1)
   state.processed[cand.sessionId] = { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' }
@@ -235,7 +249,7 @@ export async function submitSession(deps: AutoDeps, sessionSel: string, nameOpt?
   deps.repo.invalidate()
   if (config.gitCommit && r.path) {
     const dir = path.dirname(r.path)
-    await gitAutoCommit(dir, 'skillclaw: submit ' + name, [dir], config.gitPush)
+    await gitAutoCommit(dir, 'skillclaw: submit ' + name, [dir])
   }
   const state = await loadAutoState(deps.stateFile)
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ')

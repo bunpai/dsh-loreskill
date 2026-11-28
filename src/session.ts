@@ -111,7 +111,6 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
   if (stream === null) throw new Error('zstd 解调用失败')
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   for await (const line of rl) {
-    if (size >= maxChars) { truncated = true; break }
     let d: Record<string, unknown>
     try { d = JSON.parse(line) } catch { continue }
     const type = String(d.type ?? '')
@@ -139,7 +138,22 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
   }
   rl.close()
   stream.destroy()
-  return { text: lines.join('\n'), events, truncated }
+  // 头尾采样（顾问审核修正版）：长会话纠正/决策多在尾部，纯头部截断会漏——
+  // 超预算时保留前 55% + 后 45%，中间以省略标记衔接。
+  const full = lines.join('\n')
+  if (full.length <= maxChars) return { text: full, events, truncated: false }
+  truncated = true
+  const headBudget = Math.floor(maxChars * 0.55)
+  const tailBudget = Math.max(1, maxChars - headBudget - 60)
+  const headLines: string[] = []
+  let hs = 0
+  for (const row of lines) { if (hs + row.length > headBudget) break; headLines.push(row); hs += row.length + 1 }
+  const tailLines: string[] = []
+  let ts = 0
+  for (let i = lines.length - 1; i >= 0; i--) { const row = lines[i]; if (ts + row.length > tailBudget) break; tailLines.unshift(row); ts += row.length + 1 }
+  const omitted = events - headLines.length - tailLines.length
+  const marker = '[... 省略中段约 ' + Math.max(0, omitted) + ' 条事件 ...]'
+  return { text: headLines.join('\n') + '\n' + marker + '\n' + tailLines.join('\n'), events, truncated }
 }
 
 /** name 可以是完整 id、id 前缀，或 'last' = 最新一条 */

@@ -43,10 +43,8 @@ export interface Config {
   autoDistillMode: 'candidate' | 'auto'
   /** 每 tick 最多扫描多少个最近会话 */
   autoDistillMaxSessions: number
-  /** 沉淀/更新/scope 变更后自动 git commit（仓在 git 内才生效） */
+  /** 沉淀/更新/scope 变更后自动本地 git commit（向上 ≤3 层内有仓才生效；只 commit 不 push） */
   gitCommit: boolean
-  /** commit 后顺带 push（需仓有远端；失败只记日志） */
-  gitPush: boolean
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -70,5 +68,4 @@ export const DEFAULT_CONFIG: Config = {
   autoDistillMode: 'candidate',
   autoDistillMaxSessions: 5,
   gitCommit: true,
-  gitPush: false,
 }

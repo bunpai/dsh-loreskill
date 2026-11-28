@@ -33,6 +33,7 @@ export interface ApiHooks {
   locked: ReadonlySet<string>
   repo: SkillRepo
   applyUser(next: Partial<Config>): void
+  sparseUser(user: Partial<Config>): Partial<Config>
   auto: {
     state(): Promise<{ processed: Record<string, AutoEvent>; candidates: AutoCandidate[]; events: AutoEvent[] }>
     tick(force?: boolean): Promise<{ judged: number; note?: string }>
@@ -261,8 +262,9 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
             const raw = (body.config !== undefined ? body.config : body) as Record<string, unknown>
             if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return json(res, 400, { error: 'config object required' })
             const { user, ignored } = sanitizeUserConfig(raw, hooks.locked)
-            hooks.applyUser(user)
-            writeUserConfigSync(user)
+            const sparse = hooks.sparseUser(user)
+            hooks.applyUser(sparse)
+            writeUserConfigSync(sparse)
             return json(res, 200, { ok: true, config: hooks.getConfig(), ignored })
           }
           return json(res, 400, { error: 'bad request' })

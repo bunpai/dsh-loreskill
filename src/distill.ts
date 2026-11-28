@@ -8,6 +8,7 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expandHome, type SkillRepo } from './repo.js'
+import { mutex } from './gitops.js'
 
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 
@@ -47,7 +48,13 @@ export function setFrontmatterKeys(body: string, kv: Record<string, string | nul
   return '---\n' + lines.join('\n') + '\n---\n' + body.slice(m[0].length)
 }
 
+/** saveSkill 的导出壳：与 git 操作同一把进程内互斥锁串行化——
+ *  防止自动 tick 与手动 save 并发时 versions/vN 扫描竞态与 index.lock 撞车（顾问审核修正版） */
 export async function saveSkill(repo: SkillRepo, repoDir: string, name: string, body: string, opts: SaveOpts = {}): Promise<{ ok: boolean; message: string; path?: string }> {
+  return mutex(() => saveSkillImpl(repo, repoDir, name, body, opts))
+}
+
+async function saveSkillImpl(repo: SkillRepo, repoDir: string, name: string, body: string, opts: SaveOpts = {}): Promise<{ ok: boolean; message: string; path?: string }> {
   if (!SKILL_NAME_RE.test(name)) {
     return { ok: false, message: '技能名 ' + JSON.stringify(name) + ' 不合法：须小写字母/数字/连字符开头。' }
   }

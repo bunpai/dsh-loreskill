@@ -31,6 +31,7 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
 
 **作用域标签**：frontmatter `scope: global|workspace` + `workspace: <abs path>` + `originWorkspace`。`list`/`search` 传 `cwd` 时，绑定其他工作区的技能不可见（`load` 显式点名不受限）。沉淀时的判定规则：这条规则换个项目还成立吗——成立 → global（默认），不成立 → workspace。
 
+- **过滤语义（fail-closed）**：list/search 不传 cwd 时**所有** workspace 技能都隐藏；传入 cwd 后仅绑定路径等于或是其祖先目录的可见（realpath 归一化，容忍尾部不存在段）。load 不受限——显式点名永远可达。
 ## 配置
 
 `cordis.patch.yml` 同 id 覆写（见"已知坑"）：
@@ -57,12 +58,13 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
     autoDistillMaxSessions: 5                        # 每 tick 最多扫描的最近会话数
 ```
 
+- **长会话重判**：早期被判「不值得」的会话不会永久漏网——日志较上次判定增长 ≥4KB 且冷却 ≥30min 后自动重判（同名去重天然幂等）。judge 输入为头 55% + 尾 45% 采样，尾部纠正信号不丢失。
 ## 版本控制（git 集成）
 
-`gitCommit`（默认 true）：仓在 git 仓库内时，`save`/`distill`/`crystallize`/`scope` 写盘后自动 `git commit` 该技能目录（pathspec 限定，不碰仓内其他改动）；不在 git 仓内静默跳过。`gitPush`（默认 false）：commit 后顺带 push 远端。所有 git 失败只记日志、不影响沉淀本身——版本控制是增强不是门槛。
-
+`gitCommit`（默认 true）：仓在 git 仓库内时，`save`/`distill`/`crystallize`/`scope` 写盘后自动 `git commit` 该技能目录（pathspec 限定，不碰仓内其他改动）；不在 git 仓内静默跳过。`
 设计依据（Lauren 播客方法论）：纠正在上下文里会蒸发，写进 skill 文件才算数；仓必须版本控制+远端备份，防止机器/VM 重置丢技能。
 
+- **安全边界**：只在技能仓向上 ≤3 层内且不是 $HOME 的 git 仓中生效（防止误提交进无关父仓）；只 commit 不 push；进程内互斥锁串行化，并发 save/tick 不会撞 index.lock 或 versions/vN 竞态。
 ## 自动沉淀（evolve 式管道）
 
 - 开 `autoDistillIntervalMs` 后插件每 tick 扫最近 N 个会话：太短的跳过 → 沉淀模型 judge（值得沉淀？名字？理由？）→ `autoDistillMode` 决定**进候选队列**（面板「沉淀日志」页签采纳/忽略）或**直接入仓**。
@@ -82,6 +84,7 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
 注意：插件**不调用** SkillClaw 的 evolve_server 管道（session_judge/summarizer/skill_verifier 是上游服务内管道），沉淀成稿只借它的模型配置，理解/提炼发生在 distill 模型或主 agent 自身。
 
 > **跨机器安装注意**：全新机器上若不配置，`distill` 会回退到 `~/.skillclaw/config.yaml` 的 llm 段（通常是本机 127.0.0.1 网关）——网关没跑就是 `TypeError: fetch failed`。**装好第一件事：设置 → SkillClaw → 沉淀模型，从目录里选一个可用模型**（如 cpa/deepseek-v4-1-flash），或在 patch 里钉 `distillProvider`/`distillModel`。
+- **稀疏存储**：GUI 保存时只把与「默认+patch 基线」不同的键写进用户层——未来 patch 改初值不会被旧快照吞掉。
 ## 设置卡片（settings.section）
 
 设置弹窗左侧导航多一个 **SkillClaw** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。

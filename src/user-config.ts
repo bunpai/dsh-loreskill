@@ -81,7 +81,6 @@ export function sanitizeUserConfig(raw: Record<string, unknown>, locked: Readonl
     autoDistillMode: v => v === 'candidate' || v === 'auto',
     autoDistillMaxSessions: v => typeof v === 'number' && Number.isFinite(v) && v >= 1,
     gitCommit: v => typeof v === 'boolean',
-    gitPush: v => typeof v === 'boolean',
   }
   for (const [k, v] of Object.entries(raw)) {
     const key = k as keyof Config
