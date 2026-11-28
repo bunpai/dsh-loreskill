@@ -53,8 +53,8 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 ```yaml
 - id: dsh-skillclaw
   config:
-    repoDir: ~/.skillclaw/local-share/default/skills   # SkillClaw 共享仓 skills/
-    statsFile: ~/.hermes/skills/skill_stats.json       # 空串=不记遥测
+    repoDir: $DSH_HOME/skillclaw/repo                  # DSH 专属技能仓（与 hermes 时代共享仓物理隔离）
+    statsFile: $DSH_HOME/skillclaw/skill_stats.json    # 空串=不记遥测
     sessionsDir: ~/.dsh/sessions                       # DSH 会话落盘目录
     topK: 5
     maxBodyChars: 12000
@@ -107,6 +107,19 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 
 > **跨机器安装注意**：全新机器上若不配置，`distill` 会回退到 `~/.skillclaw/config.yaml` 的 llm 段（通常是本机 127.0.0.1 网关）——网关没跑就是 `TypeError: fetch failed`。**装好第一件事：设置 → SkillClaw → 沉淀模型，从目录里选一个可用模型**（如 cpa/deepseek-v4-1-flash），或在 patch 里钉 `distillProvider`/`distillModel`。
 - **稀疏存储**：GUI 保存时只把与「默认+patch 基线」不同的键写进用户层——未来 patch 改初值不会被旧快照吞掉。
+
+### 技能仓目录（beta.10 起）
+
+插件使用 **DSH 专属技能仓** `$DSH_HOME/skillclaw/repo`（生产即 `~/.dsh/skillclaw/repo`），不再与 hermes 时代的 `~/.skillclaw/local-share` 共享仓混用。三个路径默认值都感知 `DSH_HOME` 环境变量：
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `repoDir` | `$DSH_HOME/skillclaw/repo` | 技能仓（<name>/SKILL.md 一层） |
+| `statsFile` | `$DSH_HOME/skillclaw/skill_stats.json` | 加载遥测 |
+| `sessionsDir` | `$DSH_HOME/sessions` | 会话日志根（sessions/transcript/distill 用） |
+
+**从 beta.9 及更早升级**：若你的用户层设置（设置页保存过）里显式存了 `repoDir`，用户层优先——行为不变、不会失联；想迁到新仓：把旧仓里的技能目录拷进新仓（或直接在设置页把 repoDir 改成新路径），旧仓原样保留不影响。
+
 ## 设置卡片（settings.section）
 
 设置弹窗左侧导航多一个 **SkillClaw** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。
@@ -187,8 +200,8 @@ API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
 1. **patch 分层整体替换**：包内 `cordis.patch.yml` → profile patch → home patch
    （`~/.dsh/` 或 `$DSH_HOME/`），**同 id 的 config 后者整体覆盖，不是深合并**。
    在 profile 层配了 `repoDir` 又在 home 层只写 `statsFile`，会把 repoDir 顶回默认。
-2. **沙箱**：插件进程与 agent 同走 workspace-write，写 `~/.skillclaw` 这类工作区外
-   路径会被 EPERM——测试把 `repoDir`/`sessionsDir`/`statsFile` 指到 `/tmp`；
+2. **沙箱**：插件进程与 agent 同走 workspace-write，写工作区外路径可能被 EPERM——
+   测试把 `repoDir`/`sessionsDir`/`statsFile` 指到 `/tmp` 或用独立 `DSH_HOME`；
    live 要写入共享仓需用户批准或放宽该目录。
 3. **lossless-JSON**：工具返回值里任何 `undefined` 字段会被 harness 整包拒收，
    且报错不含真正错误信息——所有可选字段必须条件展开。
