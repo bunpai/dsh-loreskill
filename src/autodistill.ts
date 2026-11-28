@@ -12,9 +12,11 @@ import type { Config } from './config.js'
 import type { SkillRepo } from './repo.js'
 import { listSessions, resolveSession, transcript } from './session.js'
 import { callDistillModel, saveSkill, type ChatFn } from './distill.js'
+import { gitAutoCommit } from './gitops.js'
+import path from 'node:path'
 import { logEvent } from './log.js'
 
-export interface AutoCandidate { sessionId: string; name: string; reason: string; at: string }
+export interface AutoCandidate { sessionId: string; name: string; reason: string; at: string; scope?: string; workspace?: string }
 export interface AutoEvent {
   at: string
   sessionId: string
@@ -63,22 +65,25 @@ const NAME_SYS = [
 const JUDGE_SYS = [
   '你是会话沉淀判定器。读一段 agent 会话摘要，判断其中的做法是否值得沉淀成可复用技能（SKILL.md）。',
   '值得沉淀：非平凡的、可复用的操作流程/工具用法/排障套路（反复会出现的场景）。',
+  '特别留意：用户纠正过 agent 的地方（「不对」「别这样」「以后都…」「我说过」）——被纠正过的做法最值得沉淀，防止再犯。',
   '不值得：一次性问答、闲聊、简单查询、纯阅读无操作产出、已在常识内的操作。',
-  '只输出一行 JSON：{"should":true|false,"name":"kebab-case-建议技能名","reason":"一句中文理由"}',
+  'scope 判定：这套做法换个项目还成立吗？成立→global；只对当前项目/工作区成立→workspace。',
+  '只输出一行 JSON：{"should":true|false,"name":"kebab-case-建议技能名","scope":"global|workspace","reason":"一句中文理由"}',
   'name 只用小写字母数字连字符，≤40 字符；不值得时 name 给空串。',
 ].join('\n')
 
-function parseJudge(text: string): { should: boolean; name: string; reason: string } | undefined {
+function parseJudge(text: string): { should: boolean; name: string; reason: string; scope: string } | undefined {
   const t = text.trim().replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```\s*$/, '').trim()
   const m = t.match(/\{[\s\S]*\}/)
   if (!m) return undefined
   try {
-    const j = JSON.parse(m[0]) as { should?: unknown; name?: unknown; reason?: unknown }
+    const j = JSON.parse(m[0]) as { should?: unknown; name?: unknown; reason?: unknown; scope?: unknown }
     const name = typeof j.name === 'string' ? j.name.trim() : ''
     return {
       should: j.should === true,
       name: /^[a-z0-9][a-z0-9-]{0,63}$/.test(name) ? name : '',
       reason: typeof j.reason === 'string' ? j.reason.slice(0, 200) : '',
+      scope: j.scope === 'workspace' || j.scope === 'global' ? j.scope : '',
     }
   } catch { return undefined }
 }
@@ -128,13 +133,21 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', name: judge.name, detail: '同名技能已存在' })
           } else if (config.autoDistillMode === 'auto') {
             const body = await callDistillModel(resolved.chat, t.text, judge.name)
-            const r = await saveSkill(deps.repo, config.repoDir, judge.name, body)
+            const r = await saveSkill(deps.repo, config.repoDir, judge.name, body, {
+              ...(judge.scope !== '' ? { scope: judge.scope } : {}),
+              ...(s.cwd !== '' ? { workspace: s.cwd, originWorkspace: s.cwd } : {}),
+            })
             if (!r.ok) throw new Error(r.message)
             deps.repo.invalidate()
+            if (config.gitCommit && r.path) {
+              const dir = path.dirname(r.path)
+              const note = await gitAutoCommit(dir, 'skillclaw: auto-distill ' + judge.name, [dir], config.gitPush)
+              if (!/^已提交/.test(note)) logEvent('debug', 'git.skip', { reason: note.slice(0, 120) })
+            }
             state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason }
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason })
           } else {
-            state.candidates.unshift({ sessionId: s.id, name: judge.name, reason: judge.reason, at: now })
+            state.candidates.unshift({ sessionId: s.id, name: judge.name, reason: judge.reason, at: now, ...(judge.scope !== '' ? { scope: judge.scope } : {}), ...(s.cwd !== '' ? { workspace: s.cwd } : {}) })
             if (state.candidates.length > 50) state.candidates.length = 50
             state.processed[s.id] = { at: now, sessionId: s.id, verdict: 'candidate', name: judge.name, detail: judge.reason }
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'candidate', name: judge.name, detail: judge.reason })
@@ -181,9 +194,16 @@ export async function candidateOp(deps: AutoDeps, op: 'approve' | 'dismiss', ses
   if (sess === undefined) return { ok: false, message: '会话文件找不到了：' + cand.sessionId }
   const t = await transcript(sess.file, config.maxTranscriptChars)
   const body = await callDistillModel(resolved.chat, t.text, cand.name)
-  const r = await saveSkill(deps.repo, config.repoDir, cand.name, body)
+  const r = await saveSkill(deps.repo, config.repoDir, cand.name, body, {
+    ...(cand.scope ? { scope: cand.scope } : {}),
+    ...(cand.workspace ? { workspace: cand.workspace, originWorkspace: cand.workspace } : {}),
+  })
   if (!r.ok) return { ok: false, message: r.message }
   deps.repo.invalidate()
+  if (config.gitCommit && r.path) {
+    const dir = path.dirname(r.path)
+    await gitAutoCommit(dir, 'skillclaw: approve ' + cand.name, [dir], config.gitPush)
+  }
   state.candidates.splice(idx, 1)
   state.processed[cand.sessionId] = { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' }
   pushEvent(state, { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' })
@@ -208,9 +228,15 @@ export async function submitSession(deps: AutoDeps, sessionSel: string, nameOpt?
   }
   if (name === '') return { ok: false, message: '自动起名失败，请显式给 name。' }
   const body = await callDistillModel(resolved.chat, t.text, name)
-  const r = await saveSkill(deps.repo, config.repoDir, name, body)
+  const r = await saveSkill(deps.repo, config.repoDir, name, body, {
+    ...(sess.cwd !== '' ? { originWorkspace: sess.cwd } : {}),
+  })
   if (!r.ok) return { ok: false, message: r.message }
   deps.repo.invalidate()
+  if (config.gitCommit && r.path) {
+    const dir = path.dirname(r.path)
+    await gitAutoCommit(dir, 'skillclaw: submit ' + name, [dir], config.gitPush)
+  }
   const state = await loadAutoState(deps.stateFile)
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
   state.processed[sess.id] = { at: now, sessionId: sess.id, verdict: 'submitted', name, detail: '会话内提交' }

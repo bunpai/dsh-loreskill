@@ -1,5 +1,5 @@
 /**
- * tool —— skillclaw 单一工具：search / list / load 等八个动作。
+ * tool —— skillclaw 单一工具：search / list / load 等九个动作。
  *
  * 纪律照 dsh-mastermind tools.ts：一切异常回信封值不炸 turn；
  * render 只出文本；load 成功时遥测 inject_count+1。
@@ -13,7 +13,9 @@ import { SkillRepo } from './repo.js'
 import { search } from './search.js'
 import { recordInjection } from './stats.js'
 import { listSessions, resolveSession, transcript } from './session.js'
-import { callDistillModel, crystallize, saveSkill, type ChatFn } from './distill.js'
+import { callDistillModel, crystallize, saveSkill, scopeSkill, type ChatFn } from './distill.js'
+import { gitAutoCommit } from './gitops.js'
+import path from 'node:path'
 import { logEvent } from './log.js'
 
 export const TOOL_NAME = 'skillclaw'
@@ -58,14 +60,28 @@ function render(value: SkillclawValue): string {
     return rows.length === 0 ? head + '\n(无)' : head + '\n' + rows.join('\n') + '\n\n用 skillclaw transcript <id前缀|last> 看内容。'
   }
   if (value.action === 'transcript') return '# transcript\n\n' + (value.text ?? '')
-  if (value.action === 'save' || value.action === 'crystallize' || value.action === 'distill') return value.text ?? ''
+  if (value.action === 'save' || value.action === 'crystallize' || value.action === 'distill' || value.action === 'scope') return value.text ?? ''
   // load
   const res = (value.resources ?? []).length > 0 ? '\n\n---\nresources: ' + (value.resources ?? []).join(', ') : ''
   const trunc = value.truncated ? '\n\n(正文已截断至配置上限)' : ''
   return '# ' + (value.name ?? '') + '\n\n' + (value.body ?? '') + res + trunc
 }
 
-interface Args { action?: string; query?: string; name?: string; k?: number; session?: string; instruction?: string }
+interface Args { action?: string; query?: string; name?: string; body?: string; k?: number; session?: string; instruction?: string; scope?: string; workspace?: string; overwrite?: boolean; cwd?: string }
+
+/** 工作区过滤：scope=workspace 且绑定路径 ≠ cwd 的技能对当前工作区不可见（load 不受限——显式点名仍可达） */
+function visibleByCwd(entries: import('./repo.js').SkillEntry[], cwd?: string): import('./repo.js').SkillEntry[] {
+  const norm = (cwd ?? '').trim().replace(/\/+$/, '')
+  if (norm === '') return entries
+  return entries.filter(e => !(e.scope === 'workspace' && (e.workspace ?? '') !== '' && (e.workspace ?? '').replace(/\/+$/, '') !== norm))
+}
+
+/** 写盘后 git 提交（config 允许时）；返回追加到工具消息里的说明串 */
+async function commitAfter(repoDir: string, skillDir: string, message: string, config: Config): Promise<string> {
+  if (!config.gitCommit) return ''
+  const note = await gitAutoCommit(skillDir, message, [skillDir], config.gitPush)
+  return '\n' + note
+}
 
 /** 原 execute 主体：按 action 分派。异常由外层 execute 兜底。 */
 async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>): Promise<SkillclawValue> {
@@ -78,21 +94,26 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     return { ok: false, action, errorMessage: 'SkillClaw 共享仓为空或路径不可读：' + config.repoDir + '（检查 repoDir 配置 / 是否已 skills pull）。' }
   }
   if (action === 'list') {
+    const vis = visibleByCwd(entries, args.cwd)
     return {
-      ok: true, action, totalSkills: entries.length,
-      results: entries.map(e => ({ name: e.name, description: e.description })),
+      ok: true, action, totalSkills: vis.length,
+      results: vis.map(e => ({ name: e.name, description: e.description, ...(e.scope ? { scope: e.scope } : {}), ...(e.workspace ? { workspace: e.workspace } : {}) })),
     }
   }
   if (action === 'search') {
     const query = (args.query ?? '').trim()
     if (query === '') return { ok: false, action, errorMessage: 'action=search 需要 query 参数。' }
     const k = Math.max(1, Math.floor(args.k ?? config.topK))
-    const ranked = await search(entries, query, config)
+    const vis = visibleByCwd(entries, args.cwd)
+    const ranked = await search(vis, query, config)
     return {
       ok: true, action, modeUsed: ranked.modeUsed,
       ...(ranked.warning === undefined ? {} : { warning: ranked.warning }),
-      results: ranked.results.slice(0, k),
-      totalSkills: entries.length,
+      results: ranked.results.slice(0, k).map(r => {
+        const e = vis.find(x => x.name === r.name)
+        return { ...r, ...(e?.scope ? { scope: e.scope } : {}), ...(e?.workspace ? { workspace: e.workspace } : {}) }
+      }),
+      totalSkills: vis.length,
     }
   }
   if (action === 'load') {
@@ -136,9 +157,32 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     const name = (args.name ?? '').trim()
     const body = (args.body ?? '').trim()
     if (!name || !body) return { ok: false, action, errorMessage: 'action=save 需要 name（kebab-case）+ body（完整 SKILL.md，含 --- frontmatter）。' }
-    const r = await saveSkill(repo, config.repoDir, name, body)
-    if (r.ok) repo.invalidate()
-    return { ok: r.ok, action, text: r.message, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
+    const r = await saveSkill(repo, config.repoDir, name, body, {
+      overwrite: args.overwrite === true,
+      ...(args.scope ? { scope: args.scope } : {}),
+      ...(args.workspace ?? args.cwd ? { workspace: (args.workspace ?? args.cwd) ?? '' } : {}),
+      ...(args.cwd ? { originWorkspace: args.cwd } : {}),
+    })
+    let note = ''
+    if (r.ok) {
+      repo.invalidate()
+      if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: save ' + name, config)
+    }
+    const text = r.ok ? r.message + note : r.message
+    return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
+  }
+  if (action === 'scope') {
+    const name = (args.name ?? '').trim()
+    const scope = (args.scope ?? '').trim()
+    if (!name || !scope) return { ok: false, action, errorMessage: 'action=scope 需要 name + scope（global|workspace；转 workspace 时可用 workspace 指定绑定路径，默认当前 cwd）。' }
+    const r = await scopeSkill(repo, name, scope, args.workspace ?? args.cwd)
+    let note = ''
+    if (r.ok) {
+      repo.invalidate()
+      if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: scope ' + name + ' → ' + scope, config)
+    }
+    const text = r.ok ? r.message + note : r.message
+    return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
   }
   if (action === 'distill') {
     const name = (args.name ?? '').trim()
@@ -155,10 +199,19 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     try {
       const t = await transcript(sess.file, config.maxTranscriptChars)
       const drafted = await callDistillModel(resolved.chat, t.text, name, args.instruction)
-      const r = await saveSkill(repo, config.repoDir, name, drafted)
-      if (r.ok) repo.invalidate()
+      const r = await saveSkill(repo, config.repoDir, name, drafted, {
+        overwrite: args.overwrite === true,
+        ...(args.scope ? { scope: args.scope } : {}),
+        ...(args.workspace ?? args.cwd ? { workspace: (args.workspace ?? args.cwd) ?? '' } : {}),
+        ...(args.cwd ? { originWorkspace: args.cwd } : {}),
+      })
+      let note = ''
+      if (r.ok) {
+        repo.invalidate()
+        if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: distill ' + name, config)
+      }
       const text = r.ok
-        ? r.message + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
+        ? r.message + note + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
         : r.message + '\n\n（模型已返回草稿，可改用手动 save；草稿前 800 字符：\n' + drafted.slice(0, 800) + '）'
       return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
     } catch (e) {
@@ -169,24 +222,33 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     const name = (args.name ?? '').trim()
     if (!name) return { ok: false, action, errorMessage: 'action=crystallize 需要 name（已存在的技能名）。' }
     const r = await crystallize(repo, name)
-    if (r.ok) repo.invalidate()
-    return { ok: r.ok, action, text: r.message, ...(r.cliPath ? { cliPath: r.cliPath } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
+    let note = ''
+    if (r.ok) {
+      repo.invalidate()
+      const ent = entries.find(e => e.name === name)
+      if (ent) note = await commitAfter(config.repoDir, ent.dir, 'skillclaw: crystallize ' + name, config)
+    }
+    return { ok: r.ok, action, text: r.message + note, ...(r.cliPath ? { cliPath: r.cliPath } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
   }
-  return { ok: false, action, errorMessage: '未知 action "' + (args.action ?? '') + '"：用 list | search | load | sessions | transcript | save | distill | crystallize。' }
+  return { ok: false, action, errorMessage: '未知 action "' + (args.action ?? '') + '"：用 list | search | load | sessions | transcript | save | distill | crystallize | scope。' }
 }
 
 export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>) {
   return defineTool({
     name: TOOL_NAME,
-    description: 'SkillClaw shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (distill a conversation into a new draft skill), "distill" with name (+session/instruction; auto-draft SKILL.md via the configured distill model), "crystallize" with name (scaffold scripts/cli.py to solidify stable commands). Use before assuming a capability is missing; load only what the current task needs. When a conversation produced a non-trivial, reusable workflow, offer to distill it into a skill via action=distill (or save if no distill model is configured); trivial Q&A does not need distilling.',
+    description: 'SkillClaw shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "scope" with name+scope (relabel a skill global↔workspace), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (distill a conversation into a new draft skill), "distill" with name (+session/instruction; auto-draft SKILL.md via the configured distill model), "crystallize" with name (scaffold scripts/cli.py to solidify stable commands). Use before assuming a capability is missing; load only what the current task needs. When a conversation produced a non-trivial, reusable workflow, offer to distill it into a skill via action=distill (or save if no distill model is configured); trivial Q&A does not need distilling. Scope tagging: pass cwd=<your current working directory> on list/search so workspace-scoped skills from OTHER workspaces are hidden; when saving/distilling, decide scope by the rule "would this rule hold in a different project?" — pass scope=global (default when omitted) or scope=workspace plus workspace=<abs path> (cwd doubles as workspace when workspace is omitted). When the user corrects you or refines an existing practice, UPDATE the existing skill with overwrite=true instead of creating a duplicate — the old version is archived to versions/vN automatically.',
     parameters: {
-      action: { type: 'string', description: '"list" | "search" | "load" | "sessions" | "transcript" | "save" | "distill" | "crystallize"', required: true },
+      action: { type: 'string', description: '"list" | "search" | "load" | "sessions" | "transcript" | "save" | "distill" | "crystallize" | "scope"', required: true },
       query: { type: 'string', description: 'Search query text (required for action=search).' },
       name: { type: 'string', description: 'Skill name (load/save/crystallize) or session id prefix|"last" (transcript).' },
       body: { type: 'string', description: 'Full SKILL.md content including --- frontmatter (required for action=save).' },
       k: { type: 'number', description: 'Max results for search/sessions (default: config topK).' },
       session: { type: 'string', description: 'Session id prefix or "last" (action=distill; default "last").' },
       instruction: { type: 'string', description: 'Extra guidance for the distill model (action=distill, optional).' },
+      scope: { type: 'string', description: '"global" | "workspace" — visibility tag for save/distill, or target scope for action=scope.' },
+      workspace: { type: 'string', description: 'Absolute workspace path bound to a workspace-scoped skill (defaults to cwd when omitted).' },
+      cwd: { type: 'string', description: 'Your current working directory — pass it on list/search for workspace filtering and on save/distill as the default workspace/originWorkspace.' },
+      overwrite: { type: 'boolean', description: 'save/distill: update an existing skill instead of failing; old SKILL.md is archived to versions/vN first.' },
     },
     output: {
       schema: {
@@ -215,6 +277,7 @@ export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, re
               properties: {
                 name: { type: 'string' }, description: { type: 'string' },
                 score: { type: 'number' }, path: { type: 'string' },
+                scope: { type: 'string' }, workspace: { type: 'string' },
               },
             },
           },

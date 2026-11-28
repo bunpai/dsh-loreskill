@@ -24,9 +24,12 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
 | `load` | `name` | 载入技能正文（`maxBodyChars` 截断）+ resources 清单，记一次 inject |
 | `sessions` | — | 列出 sessionsDir 下的会话（id/时间/cwd/preset/大小），时间倒序 |
 | `transcript` | `name` | 会话浓缩为 USER/ASSISTANT/CALLS/TOOL-ERR/TURN-END 摘要（`maxTranscriptChars` 截断）。`name` 接受：`last`、完整 id、裸 UUID、id 前缀 |
-| `save` | `name` `body` | 把提炼好的 SKILL.md 全文原子写入 `<repoDir>/<name>/`（名校验 + 重名拒绝） |
+| `save` | `name` `body` | 把提炼好的 SKILL.md 全文原子写入 `<repoDir>/<name>/`（名校验）。重名默认拒绝；`overwrite=true` 更新已有技能（旧版自动归档 `versions/vN`）。可选 `scope`/`workspace`/`cwd` 打作用域标签 |
 | `distill` | `name` | 一键成稿：transcript 压缩会话 → 调沉淀模型写 SKILL.md → save。可选 `session`（id 前缀/last，默认 last）、`instruction`（额外要求）。模型来源见"沉淀模型回退链" |
 | `crystallize` | `name` | 幂等生成 `scripts/cli.py` argparse 脚手架 + 改写指引（技能不存在则报错提示先 save） |
+| `scope` | `name` `scope` | 变更技能作用域标签：`global` ↔ `workspace` 双向切换。转 workspace 时绑定路径取 `workspace` 参数 → `cwd` → 技能已有绑定 → `originWorkspace` |
+
+**作用域标签**：frontmatter `scope: global|workspace` + `workspace: <abs path>` + `originWorkspace`。`list`/`search` 传 `cwd` 时，绑定其他工作区的技能不可见（`load` 显式点名不受限）。沉淀时的判定规则：这条规则换个项目还成立吗——成立 → global（默认），不成立 → workspace。
 
 ## 配置
 
@@ -53,6 +56,12 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
     autoDistillMode: candidate                       # candidate=人工采纳(默认) | auto=直接入仓
     autoDistillMaxSessions: 5                        # 每 tick 最多扫描的最近会话数
 ```
+
+## 版本控制（git 集成）
+
+`gitCommit`（默认 true）：仓在 git 仓库内时，`save`/`distill`/`crystallize`/`scope` 写盘后自动 `git commit` 该技能目录（pathspec 限定，不碰仓内其他改动）；不在 git 仓内静默跳过。`gitPush`（默认 false）：commit 后顺带 push 远端。所有 git 失败只记日志、不影响沉淀本身——版本控制是增强不是门槛。
+
+设计依据（Lauren 播客方法论）：纠正在上下文里会蒸发，写进 skill 文件才算数；仓必须版本控制+远端备份，防止机器/VM 重置丢技能。
 
 ## 自动沉淀（evolve 式管道）
 

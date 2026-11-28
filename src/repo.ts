@@ -30,6 +30,12 @@ export interface SkillEntry {
   hasCli: boolean
   /** cli.py mtime ms（无 CLI 时 0） */
   cliMtimeMs: number
+  /** frontmatter scope：global | workspace（无则 undefined，按 global 对待） */
+  scope?: string
+  /** scope=workspace 时绑定的工作区绝对路径 */
+  workspace?: string
+  /** 创建时所在工作区（切回 workspace scope 时的默认绑定） */
+  originWorkspace?: string
 }
 
 export function expandHome(p: string): string {
@@ -39,7 +45,7 @@ export function expandHome(p: string): string {
 }
 
 /** YAML-lite frontmatter：--- 块内找 name:/description:，支持块标量首行 */
-function parseFrontmatter(raw: string): { name: string; description: string; status: string; bodyStart: number } | null {
+function parseFrontmatter(raw: string): { name: string; description: string; status: string; scope: string; workspace: string; originWorkspace: string; bodyStart: number } | null {
   const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)
   if (!m) return null
   const fm = m[1]
@@ -62,7 +68,7 @@ function parseFrontmatter(raw: string): { name: string; description: string; sta
     if (block) return block[1].trim().replace(/^['"]|['"]$/g, '')
     return ''
   }
-  return { name: pick('name'), description: pick('description'), status: pick('status'), bodyStart: m[0].length }
+  return { name: pick('name'), description: pick('description'), status: pick('status'), scope: pick('scope'), workspace: pick('workspace'), originWorkspace: pick('originWorkspace'), bodyStart: m[0].length }
 }
 
 async function readEntry(dir: string): Promise<SkillEntry | null> {
@@ -89,7 +95,10 @@ async function readEntry(dir: string): Promise<SkillEntry | null> {
     hasCli = cst.isFile(); cliMtimeMs = hasCli ? cst.mtimeMs : 0
   } catch {}
   const status = fm?.status || undefined
-  return { name, description, body, dir, mtimeMs: st.mtimeMs, resources, status, hasCli, cliMtimeMs }
+  const scope = fm?.scope || undefined
+  const workspace = fm?.workspace || undefined
+  const originWorkspace = fm?.originWorkspace || undefined
+  return { name, description, body, dir, mtimeMs: st.mtimeMs, resources, status, hasCli, cliMtimeMs, scope, workspace, originWorkspace }
 }
 
 export class SkillRepo {

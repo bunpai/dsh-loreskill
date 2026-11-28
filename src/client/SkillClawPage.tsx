@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-interface SkillRow { name: string; description: string; resources: string[]; injectCount: number; status?: string; hasCli: boolean; cliCmd?: string; effectiveness?: number; positive?: number; negative?: number }
+interface SkillRow { name: string; description: string; resources: string[]; injectCount: number; status?: string; hasCli: boolean; cliCmd?: string; effectiveness?: number; positive?: number; negative?: number; scope?: string; workspace?: string }
 interface StatEntry { name: string; injectCount: number; positive: number; negative: number; neutral: number; effectiveness: number; lastInjectedAt: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
 interface AutoCandidate { sessionId: string; name: string; reason: string; at: string }
@@ -59,6 +59,7 @@ const CSS = [
 '.skc-tags{flex-wrap:wrap;gap:4px;margin-top:7px;display:flex}',
 '.skc-tag{color:var(--dsw-alias-label-secondary);border:var(--lc-line-fine,1px solid var(--dsw-alias-border-l2));white-space:nowrap;border-radius:4px;padding:0 6px;font-size:10px;line-height:1.6}',
 '.skc-badge-cli{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 55%, transparent);background:color-mix(in srgb, var(--skc-cyan) 12%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;font-weight:700;line-height:1.7;letter-spacing:.04em}',
+'.skc-badge-ws{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 45%, transparent);background:color-mix(in srgb, var(--skc-cyan) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7}',
 '.skc-badge-status{color:var(--dsw-alias-state-warning-primary,#b56a00);border:1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary,#b56a00) 45%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-warning-primary,#b56a00) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7}',
 '.skc-cmd{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--skc-cyan);background:color-mix(in srgb, var(--skc-cyan) 9%, transparent);border:1px solid color-mix(in srgb, var(--skc-cyan) 25%, transparent);border-radius:6px;margin:0 0 8px;padding:5px 9px;font-size:10.5px;overflow-wrap:anywhere;user-select:all}',
 '.skc-detail{background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 75%, transparent);border-radius:9px;margin-top:9px;padding:10px 12px}',
@@ -240,6 +241,7 @@ export function SkillClawPage() {
             <span className='skc-name'>{s.name}</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               {s.hasCli && <span className='skc-badge-cli' title={s.cliCmd ?? 'scripts/cli.py'}>{'⚡ CLI'}</span>}
+              {s.scope === 'workspace' && <span className='skc-badge-ws' title={s.workspace ?? ''}>{'◈ 工作区'}</span>}
               {s.status !== undefined && s.status !== '' && <span className='skc-badge-status'>{s.status}</span>}
               <span className='skc-loads'><b>{s.injectCount}</b><span>{'次加载'}</span></span>
             </span>
