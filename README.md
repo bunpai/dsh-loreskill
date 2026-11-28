@@ -72,6 +72,7 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
 
 注意：插件**不调用** SkillClaw 的 evolve_server 管道（session_judge/summarizer/skill_verifier 是上游服务内管道），沉淀成稿只借它的模型配置，理解/提炼发生在 distill 模型或主 agent 自身。
 
+> **跨机器安装注意**：全新机器上若不配置，`distill` 会回退到 `~/.skillclaw/config.yaml` 的 llm 段（通常是本机 127.0.0.1 网关）——网关没跑就是 `TypeError: fetch failed`。**装好第一件事：设置 → SkillClaw → 沉淀模型，从目录里选一个可用模型**（如 cpa/deepseek-v4-1-flash），或在 patch 里钉 `distillProvider`/`distillModel`。
 ## 设置卡片（settings.section）
 
 设置弹窗左侧导航多一个 **SkillClaw** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。
@@ -104,9 +105,11 @@ dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
 
 ```bash
 dsh plugin --profile <profile> add "github:bunpai/dsh-skillclaw#v0.1.0-beta.1"
-# 再把 "dsh-skillclaw" 加进该 profile package.json 的 dsh.profile.bundles 数组，然后：
-dsh plugin --profile <profile> install
 ```
+
+`add` 会自动把 `dsh-skillclaw` 写进 `dsh.profile.bundles` 并装好依赖（实测 dsh 0.2.0-rc.2）；
+个别版本若无此行为，手动把插件名加进 bundles 数组再 `dsh plugin --profile <profile> install`。
+
 
 pin 到 tag（`#v0.1.0-beta.1`）拿到的是 beta 定格；追新用 `#main`。
 prebuilt `lib/` 已提交进仓，github: 安装**不需要**在目标机器上构建。
