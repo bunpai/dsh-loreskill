@@ -13,7 +13,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
-import { SkillRepo, expandHome } from './repo.js'
+import { SkillRepo, expandHome, type SkillEntry } from './repo.js'
 import { createSkillclawTool } from './tool.js'
 import { ConfigSchema } from './schema.js'
 import { wireApi } from './api.js'
@@ -126,10 +126,47 @@ export function apply(ctx: Context, patchConfig: Config) {
     },
   })
   const disposeTool = ctx.tools.register(createSkillclawTool(repo, () => state.config, resolveChat))
+
+  // ---- system prompt 技能索引（召回修复的核心）----
+  // 教训（Windows beta.4 实测）：纯渐进式披露 = 模型看不见仓里有什么 → 永远不主动
+  // search → 沉淀了但零调用。Lauren 播客方法论：描述必须在 context 里可见，模型靠
+  // 识别而非探索。systemPrompt section 的 text 支持函数形式（每次组装时求值），
+  // 但要求同步——repo.list() 是异步的，故用后台定时器维护同步快照。
+  let promptEntries: SkillEntry[] = []
+  const refreshPromptEntries = () => {
+    void repo.list().then(entries => { promptEntries = entries }).catch(() => undefined)
+  }
+  refreshPromptEntries()
+  const indexTimer = setInterval(refreshPromptEntries, 15000)
+
+  /** 单行截断描述（索引行用） */
+  const oneLine = (s: string, cap: number): string => {
+    const flat = s.replace(/\s+/g, ' ').trim()
+    return flat.length <= cap ? flat : flat.slice(0, cap - 1) + '…'
+  }
+
+  const sectionText = (): string => {
+    const head = '## SkillClaw shared skill repo\n\n- Additional skills live in a SkillClaw shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the skillclaw tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body) to distill a conversation into a draft skill; distill (name, optional session/instruction) to auto-draft via the configured distill model when available; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.'
+    const cap = state.config.promptIndexMaxSkills
+    if (cap <= 0 || promptEntries.length === 0) {
+      return head + '\n- BEFORE answering how-to/experience/套路-style questions or starting non-trivial work, run skillclaw action=search with the task keywords: distilled skills hold proven know-how that beats re-deriving it.'
+    }
+    const lines: string[] = []
+    const shown = promptEntries.slice(0, cap)
+    for (const e of shown) {
+      const desc = oneLine(e.description, 90)
+      const wsTag = e.scope === 'workspace' && e.workspace !== undefined && e.workspace !== '' ? ' ◈ workspace: ' + e.workspace : ''
+      lines.push('- **' + e.name + '**' + wsTag + ' — ' + desc)
+    }
+    const more = promptEntries.length - shown.length
+    if (more > 0) lines.push('- …以及 ' + more + ' 个更多——用 skillclaw action=search 按关键词查找')
+    return head + '\n\n### Repo skills (' + promptEntries.length + ')\n' + lines.join('\n') + '\n\n- When the user task matches ANY skill listed above, you MUST call skillclaw action=load with its exact name BEFORE acting on the task — these skills are distilled from past sessions and hold proven know-how that beats re-deriving it. The list may be incomplete for large repos: for how-to/experience/套路-style questions also run skillclaw action=search with the task keywords.'
+  }
+
   const disposeSection = ctx.systemPrompt.section({
     name: 'dsh-skillclaw',
     order: 560,
-    text: '## SkillClaw shared skill repo\n\n- Additional skills live in a SkillClaw shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the skillclaw tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body) to distill a conversation into a draft skill; distill (name, optional session/instruction) to auto-draft via the configured distill model when available; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.\n- BEFORE answering how-to/experience/套路-style questions or starting non-trivial work, run skillclaw action=search with the task keywords: distilled skills hold proven know-how that beats re-deriving it.',
+    text: sectionText,
   })
 
   // 启动横幅：他机排障时第一眼要看的东西——版本、平台、关键路径与生效配置（无密钥无内容）
@@ -151,6 +188,7 @@ export function apply(ctx: Context, patchConfig: Config) {
   console.info('[dsh-skillclaw] loaded（api: ' + (api.mounted ? 'mounted' : 'pending') + '）')
   return () => {
     if (autoTimer !== undefined) clearInterval(autoTimer)
+    clearInterval(indexTimer)
     disposeTool()
     disposeSection()
   }

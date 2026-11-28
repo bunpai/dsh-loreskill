@@ -1,14 +1,23 @@
 # dsh-skillclaw
 
-把 SkillClaw 共享技能仓接入 DSH 的插件：**渐进式披露**（技能不进常驻 catalog，
-agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scripts/cli.py 脚手架）。
+把 SkillClaw 共享技能仓接入 DSH 的插件：**索引式渐进披露**（技能名+简介注入
+system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分靠 search）
++ **会话沉淀**（DSH 会话 → SKILL.md → scripts/cli.py 脚手架）。
+
+> 为什么不是纯渐进披露：beta.4 实测发现模型对看不见的东西永远不会主动
+> search——沉淀再多也零调用。Lauren 播客方法论的核心就是"描述必须在
+> context 里可见"。索引成本可控（15 条 ≈ 400 token），超出部分才走 search。
 
 对齐 qwenpaw 的"skill 仓库"路线：不写 LLM 代理配置，只做技能目录 + 遥测闭环。
 
 ## 机制
 
 - 注册一个 `skillclaw` 工具，8 个 action（见下表）
-- 技能不进 catalog（不占常驻上下文），agent 按相关性 search 后 load 正文
+- **system prompt 技能索引**：每次组装 prompt 时把仓内技能的名字+一行简介
+  （workspace 技能带 ◈ 绑定路径标注）注入 `## SkillClaw shared skill repo`
+  section，条数上限 `promptIndexMaxSkills`（默认 15，0=关闭）。模型靠识别
+  而非探索——看见匹配的条目就会 load；超出上限的长尾靠 search 补
+- 技能不进原生 catalog（catalog 无感），正文按需 load
 - `load` 每次回写 `skill_stats.json`（`inject_count+1` + `last_injected_at`，
   新条目 `effectiveness=0.5` 与 SkillClaw `record_injection` 中性先验一致），
   SkillClaw 的 push 质量门 / 演化回路照常工作
@@ -56,6 +65,7 @@ agent 按需检索/载入）+ **会话沉淀**（DSH 会话 → SKILL.md → scr
     autoDistillIntervalMs: 0                         # 自动沉淀扫描间隔；0=关闭，最小 60000
     autoDistillMode: candidate                       # candidate=人工采纳(默认) | auto=直接入仓
     autoDistillMaxSessions: 5                        # 每 tick 最多扫描的最近会话数
+    promptIndexMaxSkills: 15                         # system prompt 索引条数上限（0=关闭索引）
 ```
 
 - **长会话重判**：早期被判「不值得」的会话不会永久漏网——日志较上次判定增长 ≥4KB 且冷却 ≥30min 后自动重判（同名去重天然幂等）。judge 输入为头 55% + 尾 45% 采样，尾部纠正信号不丢失。

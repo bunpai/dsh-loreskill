@@ -157,6 +157,8 @@ export function SkillClawSettings() {
           hint='技能清单缓存时间；新增/删除技能最多延迟该时长被看到（默认 10000）。' />
         <Chk title='沉淀后自动 git 提交' k='gitCommit' locked={locked.has('gitCommit')} draft={d} set={set}
           hint='仓在 git 仓库内时（向上 ≤3 层），save/distill/crystallize/scope 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
+        <Num title='提示词索引条数' k='promptIndexMaxSkills' unit='条' locked={locked.has('promptIndexMaxSkills')} draft={d} set={set}
+          hint='system prompt 里最多列出多少个技能的名字+简介（默认 15，0 = 不注入）。这是技能召回的关键：模型看得见才会用；仓大时多余条目靠 search 补。' />
       </fieldset>
       <fieldset>
         <legend>检索</legend>

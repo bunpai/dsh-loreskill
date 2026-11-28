@@ -45,6 +45,9 @@ export interface Config {
   autoDistillMaxSessions: number
   /** 沉淀/更新/scope 变更后自动本地 git commit（向上 ≤3 层内有仓才生效；只 commit 不 push） */
   gitCommit: boolean
+  /** system prompt 索引最多列多少个技能（0=不注入索引）。索引是召回的关键：
+   *  模型看不见仓里有什么就永远不会主动 search—— Lauren 播客方法论的核心教训 */
+  promptIndexMaxSkills: number
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -68,4 +71,5 @@ export const DEFAULT_CONFIG: Config = {
   autoDistillMode: 'candidate',
   autoDistillMaxSessions: 5,
   gitCommit: true,
+  promptIndexMaxSkills: 15,
 }
