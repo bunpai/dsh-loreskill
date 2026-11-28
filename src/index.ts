@@ -21,7 +21,7 @@ import { composeConfig, readUserConfigSync, userConfigPath } from './user-config
 import { candidateOp, loadAutoState, runAutoTick, submitSession, type AutoDeps } from './autodistill.js'
 import { callChat, readSkillclawLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile } from './log.js'
-import { wireRecall } from './recall.js'
+import { createRecallTracker, wireRecall } from './recall.js'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 
@@ -126,8 +126,24 @@ export function apply(ctx: Context, patchConfig: Config) {
       logEvent('info', 'config.apply', { keys: Object.keys(next).join(','), retrieval: state.config.retrieval, autoDistillIntervalMs: state.config.autoDistillIntervalMs })
     },
   })
-  const disposeTool = ctx.tools.register(createSkillclawTool(repo, () => state.config, resolveChat))
-  const disposeRecall = wireRecall(ctx, { getConfig: () => state.config, repo })
+  const recallTracker = createRecallTracker()
+  const disposeTool = ctx.tools.register(createSkillclawTool(repo, () => state.config, resolveChat, recallTracker))
+  const disposeRecall = wireRecall(ctx, {
+    getConfig: () => state.config,
+    repo,
+    tracker: recallTracker,
+    // 子代理门控：可见工具集没有 skillclaw 的 agent（restricted spawn/fork）不注——
+    // 指针无法兑现就是垃圾。scope key 即 agent 对象本身（agent-loop createScope(loopCtx, this)），
+    // tools.get 与 presentation/dispatch 走同一可见性解析器，restriction 语义正确。
+    hasTool: (agent) => {
+      try {
+        if (agent === null || typeof agent !== 'object') return false
+        const t = ctx.tools as unknown as { get?: (name: string, scope?: object) => unknown }
+        if (typeof t.get !== 'function') return true // 老宿主无此方法 → fail-open 保旧行为
+        return t.get('skillclaw', agent as object) !== undefined
+      } catch { return true }
+    },
+  })
 
   // ---- system prompt 技能索引（召回修复的核心）----
   // 教训（Windows beta.4 实测）：纯渐进式披露 = 模型看不见仓里有什么 → 永远不主动

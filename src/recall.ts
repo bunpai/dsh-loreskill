@@ -14,6 +14,10 @@
  *   embedding 的延迟与脆弱性不值得；泛化召回靠蒸馏 prompt 的能力词汇解决。
  * - 绝不 throw：瀑布里炸了会断 step——全部 try/catch 兜底返回原 decision。
  * - 防循环：跳过 source.kind 以 'plugin:' 开头的消息（含自己的召回通知）。
+ * - 工具门控：agent 可见工具集里没有 skillclaw 时（restricted 子代理），
+ *   召回指针是无法兑现的垃圾——跳过注入并记 recall.skip（每 agent 只记一次）。
+ * - 转化追踪：注入时记 (agent, skill, ts)；load 命中时记 recall.convert——
+ *   转化率 = convert / inject，是调 recallMinScore 阈值的依据。
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -48,6 +52,39 @@ const COOLDOWN_MS = 30 * 60 * 1000
 const QUERY_CAP = 800
 /** 短于这个长度的文本不检索（「好」「继续」之类没有召回价值）。 */
 const MIN_QUERY_CHARS = 6
+/** 转化归因窗口：注入后 15 分钟内的 load 才算召回转化。 */
+const CONVERT_WINDOW_MS = 15 * 60 * 1000
+
+// ---------- 召回转化追踪 ----------
+export interface RecallTracker {
+  /** 注入时记录（同 agent 同技能覆盖时间戳）。 */
+  record(agent: object, skills: string[], turn: number): void
+  /** load 时核对：命中且在窗口内 → 返回延迟并清除（去重）；否则 undefined。 */
+  check(agent: unknown, skill: string): { latencyMs: number } | undefined
+}
+
+export function createRecallTracker(): RecallTracker {
+  const table = new WeakMap<object, Map<string, { ts: number; turn: number }>>()
+  return {
+    record(agent, skills, turn) {
+      let m = table.get(agent)
+      if (m === undefined) { m = new Map(); table.set(agent, m) }
+      const nowMs = Date.now()
+      for (const s of skills) m.set(s, { ts: nowMs, turn })
+    },
+    check(agent, skill) {
+      if (agent === null || typeof agent !== 'object') return undefined
+      const m = table.get(agent as object)
+      if (m === undefined) return undefined
+      const rec = m.get(skill)
+      if (rec === undefined) return undefined
+      m.delete(skill) // 去重：一次注入只计一次转化
+      const latencyMs = Date.now() - rec.ts
+      if (latencyMs > CONVERT_WINDOW_MS) return undefined
+      return { latencyMs }
+    },
+  }
+}
 
 /** 从消息 content 数组提取纯文本（type==='text' 项拼接）。 */
 function extractText(message: RecallUserMessage): string {
@@ -81,6 +118,10 @@ function recallNotice(hits: { name: string; description: string; score: number }
 export interface RecallDeps {
   getConfig: () => Config
   repo: SkillRepo
+  /** 转化追踪（可选——缺省不追踪，单测/降级场景用）。 */
+  tracker?: RecallTracker
+  /** agent 可见工具集里有没有 skillclaw（可选——缺省不过滤，保持旧行为）。 */
+  hasTool?: (agent: unknown) => boolean
 }
 
 /**
@@ -90,6 +131,8 @@ export interface RecallDeps {
 export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
   // WeakMap：agent 销毁后 cooldown 表随之回收，不泄漏
   const cooldowns = new WeakMap<object, Map<string, number>>()
+  // recall.skip 每个 agent 只记一次——restricted 子代理每个 step 都触发钩子，防刷屏
+  const skipLogged = new WeakSet<object>()
 
   const dispose = (ctx as unknown as {
     on: (event: string, fn: (payload: PreStepPayload, next: WaterfallNext) => Promise<PreStepDecision>) => () => void
@@ -101,6 +144,16 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
       if (decision.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
       const incoming = payload.messages ?? []
       if (incoming.length === 0) return decision
+
+      // 工具门控：skillclaw 不在该 agent 可见工具集里时指针无法兑现
+      if (deps.hasTool !== undefined && !deps.hasTool(payload.agent)) {
+        const key = payload.agent as unknown as object
+        if (key !== null && typeof key === 'object' && !skipLogged.has(key)) {
+          skipLogged.add(key)
+          logEvent('info', 'recall.skip', { reason: 'missing_load_tool', turn: payload.turn ?? -1 })
+        }
+        return decision
+      }
 
       // 汇总本批非插件来源的文本
       let queryText = ''
@@ -132,6 +185,7 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
       if (freshHits.length === 0) return decision
       for (const h of freshHits) table!.set(h.name, nowMs)
 
+      deps.tracker?.record(agentKey, freshHits.map(h => h.name), payload.turn ?? -1)
       logEvent('info', 'recall.inject', {
         skills: freshHits.map(h => h.name).join(','),
         scores: freshHits.map(h => Math.round(h.score * 10) / 10).join(','),

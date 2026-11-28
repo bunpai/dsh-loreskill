@@ -19,6 +19,7 @@ import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { realpathSync as realpathSyncFs } from 'node:fs'
 import { logEvent } from './log.js'
+import type { RecallTracker } from './recall.js'
 
 export const TOOL_NAME = 'skillclaw'
 
@@ -278,7 +279,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
   return { ok: false, action, errorMessage: '未知 action "' + (args.action ?? '') + '"：用 list | search | load | sessions | transcript | save | distill | crystallize | scope。' }
 }
 
-export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>) {
+export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, recallTracker?: RecallTracker) {
   return defineTool({
     name: TOOL_NAME,
     description: 'SkillClaw shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "scope" with name+scope (relabel a skill global↔workspace), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (distill a conversation into a new draft skill), "distill" with name (+session/instruction; auto-draft SKILL.md via the configured distill model), "crystallize" with name (scaffold scripts/cli.py to solidify stable commands). Use before assuming a capability is missing; load only what the current task needs. When a conversation produced a non-trivial, reusable workflow, offer to distill it into a skill via action=distill (or save if no distill model is configured); trivial Q&A does not need distilling. Scope tagging: always pass cwd=<your current working directory> on list/search: workspace-scoped skills are hidden unless their bound path equals or contains your cwd — omitting cwd hides ALL workspace-scoped skills; when saving/distilling, decide scope by the rule "would this rule hold in a different project?" — pass scope=global (default when omitted) or scope=workspace plus workspace=<abs path> (cwd doubles as workspace when workspace is omitted). When the user corrects you or refines an existing practice, UPDATE the existing skill with overwrite=true instead of creating a duplicate — the old version is archived to versions/vN automatically.',
@@ -336,13 +337,18 @@ export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, re
       title: result.isError ? '📚 SkillClaw 失败' : '📚 SkillClaw',
       content: result.content,
     }),
-    async execute(args: Args): Promise<SkillclawValue> {
+    async execute(args: Args, exec?: { agent?: unknown }): Promise<SkillclawValue> {
       const t0 = Date.now()
       let result: SkillclawValue
       try {
         result = await executeAction(args, repo, getConfig, resolveChat)
       } catch (e) {
         result = { ok: false, action: String(args?.action ?? ''), errorMessage: 'skillclaw 内部异常：' + String(e) }
+      }
+      // 召回转化：load 命中召回指针注入过的技能 → 记转化（tracker.check 内部去重，一次注入只计一次）
+      if (result.ok && result.action === 'load' && typeof result.name === 'string' && recallTracker !== undefined) {
+        const conv = recallTracker.check(exec?.agent, result.name)
+        if (conv !== undefined) logEvent('info', 'recall.convert', { skill: result.name, latencyMs: conv.latencyMs })
       }
       // 运行日志：只记元数据（动作/成败/耗时/技能名/会话选择器长度），绝不写 query/body 内容
       logEvent(result.ok ? 'info' : 'warn', 'tool', {

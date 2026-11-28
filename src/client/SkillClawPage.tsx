@@ -16,7 +16,7 @@ interface SkillRow { name: string; description: string; resources: string[]; inj
 interface StatEntry { name: string; injectCount: number; positive: number; negative: number; neutral: number; effectiveness: number; lastInjectedAt: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
 interface AutoCandidate { sessionId: string; name: string; reason: string; at: string }
-interface LogPayload { statsFile: string; sessions: number; skills: number; cliCount: number; totalInjections: number; entries: StatEntry[]; timeline: TimelineEvent[]; candidates?: AutoCandidate[]; auto?: { intervalMs: number; mode: string } }
+interface LogPayload { statsFile: string; sessions: number; skills: number; cliCount: number; totalInjections: number; recall?: { injects: number; converts: number; skips: number; rate: number }; entries: StatEntry[]; timeline: TimelineEvent[]; candidates?: AutoCandidate[]; auto?: { intervalMs: number; mode: string } }
 interface ListPayload { repoDir: string; retrieval: string; skills: SkillRow[] }
 interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string }
 
@@ -287,10 +287,11 @@ function LogView({ log, onAct }: { log: LogPayload; onAct?: () => void }) {
   const top = log.entries.slice(0, 8)
   const maxInject = Math.max(1, ...top.map(e => e.injectCount))
   return <>
-    <dl className='skc-stats' style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))' }}>
+    <dl className='skc-stats' style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))' }}>
       <div className='skc-stat'><dt>{'会话输入'}</dt><dd>{log.sessions}</dd></div>
       <div className='skc-stat skc-stat-accent'><dt>{'累计加载'}</dt><dd>{log.totalInjections}</dd></div>
       <div className='skc-stat'><dt>{'有加载记录'}</dt><dd>{log.entries.length}</dd></div>
+          <div className='skc-stat' title={'注入后 15 分钟内 load 视为转化；skips 为无工具子代理跳过数'}><dt>{'召回转化'}</dt><dd>{log.recall === undefined ? '—' : log.recall.converts + '/' + log.recall.injects + (log.recall.injects > 0 ? ' (' + Math.round(log.recall.rate * 100) + '%)' : '')}</dd></div>
       <div className='skc-stat'><dt>{'已固化 CLI'}</dt><dd>{log.cliCount + ' / ' + log.skills}</dd></div>
     </dl>
 

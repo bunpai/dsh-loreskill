@@ -7,7 +7,7 @@
  * 索引有内存缓存 + rescanIntervalMs 节流全量重扫（目录平铺、文件小，重扫代价可忽略）。
  */
 
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat, rename} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -40,8 +40,20 @@ export interface SkillEntry {
 
 export function expandHome(p: string): string {
   if (p === '~') return homedir()
-  if (p.startsWith('~/')) return path.join(homedir(), p.slice(2))
+  // Windows 用户常写 ~\ 风格，两种分隔符都展开
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(homedir(), p.slice(2))
   return p
+}
+
+/** Windows 下 AV/索引器会短暂锁住目标文件让 rename EPERM——重试 3 次（100ms 间隔）。
+ *  posix 上第一次就成功，代价为零。 */
+export async function renameRetry(tmp: string, target: string): Promise<void> {
+  let lastErr: unknown
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { await rename(tmp, target); return } catch (e) { lastErr = e }
+    await new Promise(r => setTimeout(r, 100))
+  }
+  throw lastErr
 }
 
 /** YAML-lite frontmatter：--- 块内找 name:/description:，支持块标量首行 */

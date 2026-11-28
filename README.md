@@ -173,6 +173,15 @@ API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
 版本、生效配置、用户层、路径和日志尾部 100 行，粘贴发给开发者即可（内容可自查，
 无敏感信息）。等价 API：`GET /api/dsh-skillclaw?view=diag`。
 
+
+## 跨平台（Windows / Linux / macOS）
+
+- zstd 解压链优先用 Node ≥22.15 原生 `node:zlib`（逐帧拼接多帧日志），CLI `zstd` 仅作回退——Windows 无需装 zstd
+- 配置/技能文件解析全部 CRLF 容错；`~` 与 `~\` 两种写法都展开
+- 文件原子写带重试（Windows AV/索引器短暂锁文件）
+- git 调用 `windowsHide` + 失败静默降级（无 git 不影响核心功能）
+- 技能名规则 `[a-z0-9][a-z0-9-]{0,63}` 天然规避 Windows 非法字符
+
 ## 已知坑（实测踩过）
 
 1. **patch 分层整体替换**：包内 `cordis.patch.yml` → profile patch → home patch

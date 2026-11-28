@@ -18,7 +18,7 @@ import { logEvent } from './log.js'
 
 function git(args: string[], cwd: string): Promise<{ ok: boolean; out: string }> {
   return new Promise(resolve => {
-    execFile('git', args, { cwd, timeout: 15000 }, (err, stdout, stderr) => {
+    execFile('git', args, { cwd, timeout: 15000, windowsHide: true }, (err, stdout, stderr) => {
       if (err) resolve({ ok: false, out: String(stderr || stdout || err.message || '').slice(0, 300) })
       else resolve({ ok: true, out: String(stdout).trim() })
     })

@@ -194,7 +194,19 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
             let sessions = 0
             if (config.sessionsDir !== '') { try { sessions = (await listSessions(config.sessionsDir, 200)).length } catch { /* 目录缺失 → 0 */ } }
             const outTimeline = timeline.slice(0, 80).map(t => ({ ...t, ...(t.name === undefined ? {} : { name: t.name }) }))
-            return json(res, 200, { statsFile: expandHome(config.statsFile), sessions, skills: skills.length, cliCount: skills.filter(s => s.hasCli).length, totalInjections: entries.reduce((s, e) => s + e.injectCount, 0), entries, timeline: outTimeline, candidates: autoState.candidates, auto: { intervalMs: config.autoDistillIntervalMs, mode: config.autoDistillMode } })
+            // 召回转化统计：聚合插件日志尾部（窗口近似——轮转外的历史不计）。
+            // injects 按注入的技能个数计（一次 inject 可含多技能），converts 按 load 命中计。
+            let recallInjects = 0, recallConverts = 0, recallSkips = 0
+            try {
+              const logTail = await readLogTail(400)
+              for (const e of logTail.entries as { event?: string; skills?: string }[]) {
+                if (e.event === 'recall.inject' && typeof e.skills === 'string') recallInjects += e.skills.split(',').filter(Boolean).length
+                else if (e.event === 'recall.convert') recallConverts += 1
+                else if (e.event === 'recall.skip') recallSkips += 1
+              }
+            } catch { /* 日志不可读 → 全 0 */ }
+            const recall = { injects: recallInjects, converts: recallConverts, skips: recallSkips, rate: recallInjects > 0 ? Math.round(recallConverts / recallInjects * 100) / 100 : 0 }
+            return json(res, 200, { recall, statsFile: expandHome(config.statsFile), sessions, skills: skills.length, cliCount: skills.filter(s => s.hasCli).length, totalInjections: entries.reduce((s, e) => s + e.injectCount, 0), entries, timeline: outTimeline, candidates: autoState.candidates, auto: { intervalMs: config.autoDistillIntervalMs, mode: config.autoDistillMode } })
           }
           if (req.method === 'GET' && view === 'candidates') {
             const autoState = await hooks.auto.state()

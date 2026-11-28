@@ -11,6 +11,7 @@
 
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import type { SkillEntry } from './repo.js'
+import { renameRetry } from './repo.js'
 
 interface StatEntry {
   inject_count: number
@@ -41,6 +42,6 @@ export async function recordInjection(statsFile: string, skill: SkillEntry): Pro
     table[skill.name] = cur
     const tmp = statsFile + '.dsh-skillclaw.tmp'
     await writeFile(tmp, JSON.stringify(table, null, 2) + '\n')
-    await rename(tmp, statsFile)
+    await renameRetry(tmp, statsFile)
   } catch { /* 静默：不写不记，不炸工具 */ }
 }

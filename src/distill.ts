@@ -7,7 +7,7 @@
 
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expandHome, type SkillRepo } from './repo.js'
+import { expandHome, type SkillRepo, renameRetry} from './repo.js'
 import { mutex } from './gitops.js'
 
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -117,7 +117,7 @@ async function saveSkillImpl(repo: SkillRepo, repoDir: string, name: string, bod
   const tmp = target + '.dsh-skillclaw.tmp'
   const content = finalBody.trimEnd() + '\n'
   await writeFile(tmp, content, 'utf8')
-  await rename(tmp, target)
+  await renameRetry(tmp, target)
   const verb = dupe !== undefined
     ? '已更新 ' + name + (archived > 0 ? '（旧版归档 versions/v' + String(archived) + '）' : '')
     : '已沉淀 ' + name
@@ -151,7 +151,7 @@ export async function scopeSkill(repo: SkillRepo, name: string, scope: string, w
   const next = setFrontmatterKeys(cur, kv)
   const tmp = target + '.dsh-skillclaw.tmp'
   await writeFile(tmp, next, 'utf8')
-  await rename(tmp, target)
+  await renameRetry(tmp, target)
   const desc = scope === 'workspace' ? 'workspace（绑定 ' + String(kv.workspace) + '）' : 'global'
   return { ok: true, message: name + ' scope → ' + desc + '。约 10s 后 list/search 可见。', path: target }
 }
@@ -176,7 +176,8 @@ export async function scopeSkill(repo: SkillRepo, name: string, scope: string, w
  */
 export async function readSkillclawLlmConfig(): Promise<DistillLlm | undefined> {
   try {
-    const text = await readFile(expandHome('~/.skillclaw/config.yaml'), 'utf8')
+    // CRLF 归一化：Windows 上该文件可能被编辑器/git autocrlf 写成 \r\n，\n 正则全死
+    const text = (await readFile(expandHome('~/.skillclaw/config.yaml'), 'utf8')).replace(/\r\n/g, '\n')
     const m = text.match(/^llm:[ \t]*\n((?:[ \t]+\S[^\n]*\n?)+)/m)
     if (!m) return undefined
     const pick = (k: string): string => {
@@ -212,11 +213,11 @@ async function resolveApiKey(llm: DistillLlm): Promise<string | undefined> {
     if (k !== undefined && k !== '') return k
   }
   const home = process.env.DSH_HOME ?? expandHome('~/.dsh')
-  const file = home + '/.credentials.yaml'
+  const file = path.join(home, '.credentials.yaml')
   if (credRefsCache === undefined || credRefsCache.file !== file) {
     const refs: Record<string, string> = {}
     try {
-      const text = await readFile(file, 'utf8')
+      const text = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n')
       const m = text.match(/^refs:[ \t]*\n((?:[ \t]+\S[^\n]*\n?)+)/m)
       if (m) {
         for (const ln of m[1].split('\n')) {
@@ -299,7 +300,7 @@ export async function crystallize(repo: SkillRepo, name: string): Promise<{ ok: 
     await mkdir(scriptsDir, { recursive: true })
     const tmp = cliPath + '.dsh-skillclaw.tmp'
     await writeFile(tmp, CLI_SCAFFOLD.replaceAll('<NAME>', name), 'utf8')
-    await rename(tmp, cliPath)
+    await renameRetry(tmp, cliPath)
   }
   const skill = await readFile(path.join(entry.dir, 'SKILL.md'), 'utf8')
   const hasScriptsRef = /scripts\/cli\.py/.test(skill)

@@ -11,7 +11,7 @@
  * DSH_HOME 环境变量优先于 ~/.dsh——隔离测试环境写用户层不污染真机配置。
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Config } from './config.js'
@@ -53,7 +53,15 @@ export function readUserConfigSync(): Partial<Config> {
 export function writeUserConfigSync(user: Partial<Config>): void {
   const file = userConfigPath()
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, JSON.stringify(user, null, 2) + '\n', 'utf8')
+  // 原子写：直写半截崩溃会毁掉整个用户配置（全平台同理，Windows 上还容易撞文件锁）
+  const tmp = file + '.tmp-' + process.pid
+  writeFileSync(tmp, JSON.stringify(user, null, 2) + '\n', 'utf8')
+  try {
+    renameSync(tmp, file)
+  } catch (e) {
+    try { unlinkSync(tmp) } catch { /* 清理失败忽略 */ }
+    throw e
+  }
 }
 
 /** 入站清洗：只收 Config 白名单键 + 类型校验；locked 键被剥到 ignored（当前无锁键） */
