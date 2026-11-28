@@ -5,14 +5,73 @@
  *   sessions()    只解每条文件的头几 KB 拿 session header（快）。
  *   transcript()  全量解压 → 浓缩摘要（user/assistant 文本、tool 名+参数
  *                 截断、tool 报错），封顶 maxChars，作为蒸馏输入。
- * 解调用本机 zstd CLI（macOS 自带/brew），找不到时尝试 python3 -m zstd。
+ *
+ * zstd 解压链（Windows 修复版，issue #1）：
+ *   1. node:zlib 原生 createZstdDecompress（Node ≥22.15，零外部依赖）
+ *   2. PATH 上的 zstd CLI（spawn）
+ *   3. 都没有 → decompressorKind()=none，sessions 动作必须显式 warning，
+ *      绝不静默返空（beta.1 在 Windows 的全部会话静默跳过事故）。
+ * 扫描健康度由 lastScanHealth() 暴露：文件数/头解析成功/zstd 失败计数。
  */
 
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { open as fsOpen, readdir, readFile, stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
+import * as nodeZlib from 'node:zlib'
+// 命名空间引用：Node <22.15 无此导出，直接命名导入会在加载期崩掉整个插件
+const createZstdDecompress = (nodeZlib as Record<string, unknown>).createZstdDecompress as typeof nodeZlib.createZstdDecompress | undefined
+const zstdDecompressSync = (nodeZlib as Record<string, unknown>).zstdDecompressSync as typeof nodeZlib.zstdDecompressSync | undefined
+
+// ---------- 多帧 zstd 支持（Windows 修复版核心，issue #1 追加发现） ----------
+// DSH 会话日志是多帧串联 zstd：每次 flush 一个独立帧。node:zlib 的流式解压到第一帧
+// 末尾就 end——必须自己走帧表逐帧 zstdDecompressSync 拼接。帧格式：
+//   magic(4) FHD(1) [windowDesc(1)] [dictID(0/1/2/4)] [FCS(0/1/2/4/8)] block*(3字节头+内容) [checksum(4)]
+const ZSTD_MAGIC = Buffer.from([0x28, 0xB5, 0x2F, 0xFD])
+
+/** 返回 off 处帧的总字节长；数据不完整或魔数不对返回 -1 */
+function zstdFrameLen(buf: Buffer, off: number): number {
+  if (buf.length - off < 6) return -1
+  for (let i = 0; i < 4; i++) if (buf[off + i] !== ZSTD_MAGIC[i]) return -1
+  const fhd = buf[off + 4]
+  const fcsFlag = fhd >>> 6, single = (fhd & 0x20) !== 0, checksum = (fhd & 0x04) !== 0, dictFlag = fhd & 0x03
+  let pos = off + 5
+  if (!single) pos += 1
+  pos += [0, 1, 2, 4][dictFlag]
+  const fcsBytes = fcsFlag === 0 ? (single ? 1 : 0) : fcsFlag === 1 ? 2 : fcsFlag === 2 ? 4 : 8
+  pos += fcsBytes
+  if (pos + 3 > buf.length) return -1
+  let last = false, guard = 0
+  while (!last) {
+    if (pos + 3 > buf.length) return -1
+    const bh = buf[pos] | (buf[pos + 1] << 8) | (buf[pos + 2] << 16)
+    last = (bh & 1) !== 0
+    const btype = (bh >>> 1) & 3, bsize = bh >>> 3
+    pos += 3
+    pos += btype === 1 ? 1 : bsize
+    if (++guard > 200000) return -1
+  }
+  if (checksum) pos += 4
+  if (pos > buf.length) return -1
+  return pos - off
+}
+
+/** 逐帧解压整个 zstd buffer（帧串联感知的 zstd -dc 等价物） */
+export function decompressZstdBuffer(buf: Buffer): Buffer {
+  if (typeof zstdDecompressSync !== 'function') throw new Error('node:zlib zstd unavailable')
+  const parts: Buffer[] = []
+  let off = 0
+  while (off < buf.length) {
+    if (buf.length - off < 4) break
+    const len = zstdFrameLen(buf, off)
+    if (len <= 0) break
+    parts.push(zstdDecompressSync(buf.subarray(off, off + len)))
+    off += len
+  }
+  return parts.length === 1 ? parts[0] : Buffer.concat(parts)
+}
+
 import { expandHome } from './repo.js'
 
 export interface SessionInfo {
@@ -27,13 +86,69 @@ export interface SessionInfo {
 
 const HEADER_BYTES = 4096
 
-/** 流式读 zstd 解压输出的前 bytes 字符；拿到即杀子进程，不全量解压 */
-function zstdHead(file: string, bytes: number): Promise<string> {
+// ---------- 解压器探测（进程内缓存） ----------
+
+export type DecompressorKind = 'node-zlib' | 'zstd-cli' | 'none'
+let probeCache: DecompressorKind | undefined
+
+/** 探测可用的 zstd 解压链，结果缓存（node-zlib 是编译进运行时的，恒可用即返回） */
+export async function decompressorKind(): Promise<DecompressorKind> {
+  if (probeCache !== undefined) return probeCache
+  if (typeof createZstdDecompress === 'function') { probeCache = 'node-zlib'; return probeCache }
+  probeCache = await new Promise<DecompressorKind>((resolve) => {
+    try {
+      const child = spawn('zstd', ['--version'], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true })
+      child.on('close', (code) => resolve(code === 0 ? 'zstd-cli' : 'none'))
+      child.on('error', () => resolve('none'))
+      setTimeout(() => { try { child.kill() } catch {}; resolve('none') }, 3000)
+    } catch { resolve('none') }
+  })
+  return probeCache
+}
+
+// ---------- 扫描健康度 ----------
+
+export interface ScanHealth {
+  filesSeen: number
+  headersOk: number
+  zstdNeeded: number
+  zstdFailed: number
+}
+let health: ScanHealth = { filesSeen: 0, headersOk: 0, zstdNeeded: 0, zstdFailed: 0 }
+export function lastScanHealth(): ScanHealth { return { ...health } }
+
+/** 读 zstd 文件的帧 0（header 帧）解压内容——DSH 写入器约定首帧恰为 header 一行，
+ *  只需读文件头几十~几百字节，无需全量解压。优先原生逐帧解压，回退 zstd CLI。 */
+async function zstdHead(file: string, bytes: number): Promise<string> {
+  if (typeof zstdDecompressSync === 'function') {
+    try {
+      const fh = await fsOpen(file, 'r')
+      try {
+        // 帧 0 压缩后通常 <1KB；先读 8KB，不够（巨型 cwd 头）再倍增
+        for (const cap of [8192, 65536, 1048576]) {
+          const buf = Buffer.alloc(cap)
+          const { bytesRead } = await fh.read(buf, 0, cap, 0)
+          const slice = buf.subarray(0, bytesRead)
+          const len = zstdFrameLen(slice, 0)
+          if (len > 0) {
+            const frame0 = zstdDecompressSync(slice.subarray(0, len))
+            return frame0.toString('utf8').slice(0, Math.max(bytes, HEADER_BYTES))
+          }
+          if (bytesRead < cap) break // 文件就这么大还解不出 → 坏文件，放弃
+        }
+        return ''
+      } finally { await fh.close() }
+    } catch { return '' }
+  }
+  // zstd CLI 回退（Node <22.15）
   return new Promise((resolve) => {
-    const child = spawn('zstd', ['-dc', file], { stdio: ['ignore', 'pipe', 'ignore'] })
     let buf = ''
-    const done = (s: string) => { try { child.kill() } catch {}; resolve(s) }
-    child.stdout!.on('data', (chunk: Buffer) => {
+    let child: ReturnType<typeof spawn>
+    try { child = spawn('zstd', ['-dc', file], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) }
+    catch { resolve(''); return }
+    const done = (s2: string) => { try { child.kill() } catch {}; resolve(s2) }
+    if (child.stdout === null) { resolve(''); return }
+    child.stdout.on('data', (chunk: Buffer) => {
       buf += chunk.toString('utf8')
       if (buf.indexOf('\n') !== -1 || buf.length >= bytes) done(buf)
     })
@@ -43,13 +158,21 @@ function zstdHead(file: string, bytes: number): Promise<string> {
   })
 }
 
+/** 纯 Node 读文件头 bytes——替代 head -c（Windows 没有该命令） */
+async function plainHead(file: string, bytes: number): Promise<string> {
+  try {
+    const fh = await fsOpen(file, 'r')
+    try {
+      const buf = Buffer.alloc(bytes)
+      const { bytesRead } = await fh.read(buf, 0, bytes, 0)
+      return buf.subarray(0, bytesRead).toString('utf8')
+    } finally { await fh.close() }
+  } catch { return '' }
+}
+
 async function readHeader(file: string): Promise<Record<string, unknown> | null> {
-  const raw = file.endsWith('.zstd')
-    ? await zstdHead(file, HEADER_BYTES)
-    : await new Promise<string>((resolve) => {
-        execFile('head', ['-c', String(HEADER_BYTES), file], { maxBuffer: HEADER_BYTES * 2 },
-          (err, stdout) => resolve(err ? '' : stdout))
-      })
+  const isZstd = file.endsWith('.zstd')
+  const raw = isZstd ? await zstdHead(file, HEADER_BYTES) : await plainHead(file, HEADER_BYTES)
   const firstLine = raw.split('\n', 1)[0]
   try {
     const d = JSON.parse(firstLine) as Record<string, unknown>
@@ -60,6 +183,7 @@ async function readHeader(file: string): Promise<Record<string, unknown> | null>
 export async function listSessions(sessionsDir: string, limit: number): Promise<SessionInfo[]> {
   const root = expandHome(sessionsDir)
   const out: SessionInfo[] = []
+  health = { filesSeen: 0, headersOk: 0, zstdNeeded: 0, zstdFailed: 0 }
   let workspaces: string[] = []
   try { workspaces = await readdir(root) } catch { return out }
   for (const ws of workspaces) {
@@ -71,8 +195,14 @@ export async function listSessions(sessionsDir: string, limit: number): Promise<
         try {
           const st = await stat(fp)
           if (!st.isFile()) continue
+          health.filesSeen++
+          if (fn.endsWith('.zstd')) health.zstdNeeded++
           const h = await readHeader(fp)
-          if (h === null) break
+          if (h === null) {
+            if (fn.endsWith('.zstd')) health.zstdFailed++
+            break
+          }
+          health.headersOk++
           out.push({
             id: String(h.id ?? sd), file: fp,
             createdAt: Number(h.createdAt ?? st.mtimeMs),
@@ -102,15 +232,36 @@ function partsText(parts: unknown): string {
     .map(p => p.text as string).join('\n')
 }
 
+/** 读出会话日志全部行：.zstd 逐帧整解压（原生）或 CLI 回退；普通文件直读。
+ *  大文件内存峰值 ≈ 解压后大小——distill 是低频操作，可接受；扫描路径不吃这个成本。 */
+async function readSessionLines(file: string): Promise<string[]> {
+  if (file.endsWith('.zstd') && typeof zstdDecompressSync === 'function') {
+    const compressed = await readFile(file)
+    return decompressZstdBuffer(compressed).toString('utf8').split('\n')
+  }
+  if (file.endsWith('.zstd')) {
+    // zstd CLI 回退（Node <22.15）——CLI 原生支持多帧串联
+    const out = await new Promise<string>((resolve, reject) => {
+      let child: ReturnType<typeof spawn>
+      try { child = spawn('zstd', ['-dc', file], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) }
+      catch (e) { reject(e); return }
+      if (child.stdout === null) { reject(new Error('zstd spawn stdout null')); return }
+      const chunks: Buffer[] = []
+      child.stdout.on('data', (c: Buffer) => chunks.push(c))
+      child.on('error', reject)
+      child.on('close', () => resolve(Buffer.concat(chunks).toString('utf8')))
+      setTimeout(() => { try { child.kill() } catch {} }, 120000)
+    })
+    return out.split('\n')
+  }
+  return (await readFile(file, 'utf8')).split('\n')
+}
+
 export async function transcript(file: string, maxChars: number): Promise<{ text: string; events: number; truncated: boolean }> {
   const lines: string[] = []
-  let events = 0, truncated = false, size = 0
-  const stream = file.endsWith('.zstd')
-    ? spawn('zstd', ['-dc', file], { stdio: ['ignore', 'pipe', 'ignore'] }).stdout
-    : createReadStream(file, 'utf8')
-  if (stream === null) throw new Error('zstd 解调用失败')
-  const rl = createInterface({ input: stream, crlfDelay: Infinity })
-  for await (const line of rl) {
+  let events = 0, truncated = false
+  const sessionLines = await readSessionLines(file)
+  for (const line of sessionLines) {
     let d: Record<string, unknown>
     try { d = JSON.parse(line) } catch { continue }
     const type = String(d.type ?? '')
@@ -134,11 +285,9 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
       const reason = (data.reason ?? {}) as Record<string, unknown>
       row = '— TURN END (' + String(reason.kind ?? '?') + ') —'
     }
-    if (row !== '') { events++; size += row.length + 1; lines.push(row) }
+    if (row !== '') { events++; lines.push(row) }
   }
-  rl.close()
-  stream.destroy()
-  // 头尾采样（顾问审核修正版）：长会话纠正/决策多在尾部，纯头部截断会漏——
+  // 头尾采样：长会话纠正/决策多在尾部，纯头部截断会漏——
   // 超预算时保留前 55% + 后 45%，中间以省略标记衔接。
   const full = lines.join('\n')
   if (full.length <= maxChars) return { text: full, events, truncated: false }

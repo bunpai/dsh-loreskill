@@ -9,13 +9,14 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Config } from './config.js'
-import { SkillRepo } from './repo.js'
+import { SkillRepo, expandHome } from './repo.js'
 import { search } from './search.js'
 import { recordInjection } from './stats.js'
 import { listSessions, resolveSession, transcript } from './session.js'
 import { callDistillModel, crystallize, saveSkill, scopeSkill, type ChatFn } from './distill.js'
 import { gitAutoCommit } from './gitops.js'
 import path from 'node:path'
+import { stat } from 'node:fs/promises'
 import { realpathSync as realpathSyncFs } from 'node:fs'
 import { logEvent } from './log.js'
 
@@ -94,8 +95,11 @@ function realpathSafeT(p: string): string {
   }
   return p
 }
+/** 跨平台路径归一（Windows 修复版）：分隔符统一为 /、win32 大小写折叠（NTFS 不敏感）、去尾斜杠 */
 function normWs(p: string): string {
-  return realpathSafeT(p.trim()).replace(/\/+$/, '')
+  let n = realpathSafeT(p.trim()).replace(/\\/g, '/').replace(/\/+$/, '')
+  if (process.platform === 'win32') n = n.toLowerCase()
+  return n
 }
 export function visibleByCwd(entries: import('./repo.js').SkillEntry[], cwd?: string): import('./repo.js').SkillEntry[] {
   const norm = (cwd ?? '').trim() === '' ? '' : normWs(cwd ?? '')
@@ -123,7 +127,16 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
   const entries = await repo.list()
   const repoNeeded = action === 'list' || action === 'search' || action === 'load' || action === 'save' || action === 'crystallize'
   if (repoNeeded && entries.length === 0 && action !== 'save') {
-    return { ok: false, action, errorMessage: 'SkillClaw 共享仓为空或路径不可读：' + config.repoDir + '（检查 repoDir 配置 / 是否已 skills pull）。' }
+    // 区分「目录不存在/不可读」与「仓真空着」（issue #1 附带发现：误导性提示）
+    let dirState = 'missing'
+    try {
+      const st = await stat(expandHome(config.repoDir))
+      dirState = st.isDirectory() ? 'empty' : 'notdir'
+    } catch { dirState = 'missing' }
+    const msg = dirState === 'empty'
+      ? 'SkillClaw 共享仓目录存在但还没有任何技能：' + config.repoDir + '（用 distill/save 沉淀，或 skills pull 从远端同步）。'
+      : 'SkillClaw 共享仓路径不存在或不可读：' + config.repoDir + '（检查 repoDir 配置项）。'
+    return { ok: false, action, errorMessage: msg }
   }
   if (action === 'list') {
     const vis = visibleByCwd(entries, args.cwd)

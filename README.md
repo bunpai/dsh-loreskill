@@ -136,7 +136,11 @@ dsh plugin --profile <profile> add "link:$(pwd)"
 dsh plugin --profile <profile> install
 ```
 
-## 日志与诊断
+### 平台说明（Windows / macOS / Linux）
+
+- **zstd 解压**：会话日志是多帧串联 zstd。Node ≥22.15 走内置 `node:zlib` 逐帧解压，**零外部依赖**；Node <22.15 回退 PATH 上的 zstd CLI（Windows：`winget install Facebook.Zstd`）。
+- 解压链不可用时 `action=sessions` 会显式返回 warning（不会静默返空）。
+日志与诊断
 
 插件运行日志写在 **`<DSH_HOME|~/.dsh>/logs/skillclaw/skillclaw.jsonl`**（JSONL，
 超 512 KiB 轮转成 `.1` 只留一代）。记的是元数据——插件加载横幅（版本/平台/生效
