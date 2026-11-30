@@ -197,7 +197,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     const sess = await resolveSession(config.sessionsDir, sel)
     if (!sess) return { ok: false, action, errorMessage: '找不到会话 "' + sel + '"：先 action=sessions 列最近会话。' }
     const t = await transcript(sess.file, config.maxTranscriptChars)
-    const meta = '(' + t.events + ' events' + (t.truncated ? '，截断至 ' + config.maxTranscriptChars + ' 字符' : '') + ')\n\n'
+    const meta = '(' + t.events + ' events' + (t.pluginFiltered > 0 ? '，已排除 ' + t.pluginFiltered + ' 条插件注入' : '') + (t.truncated ? '，截断至 ' + config.maxTranscriptChars + ' 字符' : '') + ')\n\n'
     return { ok: true, action, text: meta + t.text }
   }
   if (action === 'save') {
@@ -280,9 +280,11 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
         repo.invalidate()
         if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'loreskill: distill ' + outcome.finalName, config)
       }
+      const stripNote = (outcome.stripped ?? 0) > 0 ? '\n污染防护：剥离了 ' + outcome.stripped + ' 行元流程指引（召回提示/插件模板不是技能内容）。' : ''
+      const filterNote = t.pluginFiltered > 0 ? '\n蒸馏输入：已排除 ' + t.pluginFiltered + ' 条插件注入消息（召回/提醒不是会话内容）。' : ''
       const text = r.ok
-        ? (mergeNote !== '' ? mergeNote + '\n' : '') + r.message + note + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
-        : r.message + '\n\n（模型已返回草稿，可改用手动 save；草稿前 800 字符：\n' + drafted.slice(0, 800) + '）'
+        ? (mergeNote !== '' ? mergeNote + '\n' : '') + r.message + note + stripNote + filterNote + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
+        : r.message + stripNote + '\n\n（模型已返回草稿，可改用手动 save；草稿前 800 字符：\n' + drafted.slice(0, 800) + '）'
       return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
     } catch (e) {
       return { ok: false, action, errorMessage: 'distill 失败：' + String(e) }

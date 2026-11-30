@@ -87,6 +87,7 @@ export function sanitizeUserConfig(raw: Record<string, unknown>, locked: Readonl
     distillModel: v => typeof v === 'string',
     enrichTriggers: v => typeof v === 'boolean',
     distillReminderTurns: v => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+    distillReminderMinWork: v => typeof v === 'number' && Number.isFinite(v) && v >= 1,
     gitCommit: v => typeof v === 'boolean',
     promptIndexMaxSkills: v => typeof v === 'number' && Number.isFinite(v) && v >= 0,
     recallInject: v => typeof v === 'boolean',

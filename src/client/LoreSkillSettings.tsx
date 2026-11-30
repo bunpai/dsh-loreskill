@@ -224,8 +224,10 @@ export function LoreSkillSettings() {
       <fieldset>
         <legend>沉淀行为</legend>
         <p className='sc-legendsub'>{'体内沉淀（beta.21 起）：agent 在会话里亲手撰写技能——亲历会话的它是最好的作者。外部自动扫描已移除。'}</p>
-        <Num title='体内反思提醒间隔' k='distillReminderTurns' unit='轮（0=关闭）' locked={locked.has('distillReminderTurns')} draft={d} set={set}
-          hint='每 N 个用户轮次提醒 agent 一次「有没有值得沉淀的」——没有就忽略，防凑数。默认 10。' />
+        <Num title='体内反思提醒节流' k='distillReminderTurns' unit='轮（0=关闭）' locked={locked.has('distillReminderTurns')} draft={d} set={set}
+          hint='事件驱动（beta.22 起）：工作完成出现验证证据时提醒一次，此值只是两次提醒的最小间隔。默认 10。' />
+        <Num title='提醒工作量门槛' k='distillReminderMinWork' unit='次' locked={locked.has('distillReminderMinWork')} draft={d} set={set}
+          hint='累计多少次成功执行（bash/编辑/写文件等）才够触发资格——验证通过的输出双倍计分。默认 3。' />
         <div className='sc-row'><Name title='索引富化' k='enrichTriggers' /><div className='sc-field'>
           <select value={String(d.enrichTriggers ?? true)} disabled={locked.has('enrichTriggers')} onChange={e => set('enrichTriggers', e.target.value === 'true')}>
             <option value='true'>{'开启 — 沉淀时生成「用户可能的说法」注入正文（推荐）'}</option>

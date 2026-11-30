@@ -257,9 +257,9 @@ async function readSessionLines(file: string): Promise<string[]> {
   return (await readFile(file, 'utf8')).split('\n')
 }
 
-export async function transcript(file: string, maxChars: number): Promise<{ text: string; events: number; truncated: boolean }> {
+export async function transcript(file: string, maxChars: number): Promise<{ text: string; events: number; truncated: boolean; pluginFiltered: number }> {
   const lines: string[] = []
-  let events = 0, truncated = false
+  let events = 0, truncated = false, pluginFiltered = 0
   const sessionLines = await readSessionLines(file)
   for (const line of sessionLines) {
     let d: Record<string, unknown>
@@ -268,6 +268,11 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
     const data = (d.data ?? {}) as Record<string, unknown>
     let row = ''
     if (type === 'user/message') {
+      // 插件注入消息不进蒸馏输入（beta.22 顾问修正①）：召回指针/反思提醒是
+      // 元流程指引不是会话内容——污染根因是它们原样喂给沉淀模型被抄进技能正文。
+      // stripLoreskillBoilerplate 只是兜底，这里堵输入端。
+      const srcKind = String(((data.source ?? {}) as Record<string, unknown>).kind ?? '')
+      if (srcKind === 'plugin' || srcKind.startsWith('plugin:')) { pluginFiltered++; continue }
       row = 'USER: ' + trunc(partsText(data.content), 600)
     } else if (type === 'assistant/message') {
       const msg = (data.message ?? {}) as Record<string, unknown>
@@ -290,7 +295,7 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
   // 头尾采样：长会话纠正/决策多在尾部，纯头部截断会漏——
   // 超预算时保留前 55% + 后 45%，中间以省略标记衔接。
   const full = lines.join('\n')
-  if (full.length <= maxChars) return { text: full, events, truncated: false }
+  if (full.length <= maxChars) return { text: full, events, truncated: false, pluginFiltered }
   truncated = true
   const headBudget = Math.floor(maxChars * 0.55)
   const tailBudget = Math.max(1, maxChars - headBudget - 60)
@@ -302,7 +307,7 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
   for (let i = lines.length - 1; i >= 0; i--) { const row = lines[i]; if (ts + row.length > tailBudget) break; tailLines.unshift(row); ts += row.length + 1 }
   const omitted = events - headLines.length - tailLines.length
   const marker = '[... 省略中段约 ' + Math.max(0, omitted) + ' 条事件 ...]'
-  return { text: headLines.join('\n') + '\n' + marker + '\n' + tailLines.join('\n'), events, truncated }
+  return { text: headLines.join('\n') + '\n' + marker + '\n' + tailLines.join('\n'), events, truncated, pluginFiltered }
 }
 
 /** name 可以是完整 id、id 前缀，或 'last' = 最新一条 */

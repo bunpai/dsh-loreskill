@@ -380,6 +380,8 @@ export interface DistillOutcome {
   drafted: string
   merged?: { into: string; similarity: number; method: string }
   save: { ok: boolean; message: string; path?: string }
+  /** 元流程污染剥离行数（beta.22：strip 不静默——报告给调用方与日志） */
+  stripped?: number
 }
 
 /**
@@ -399,7 +401,12 @@ export async function distillAndSave(deps: {
 }): Promise<DistillOutcome> {
   // 元流程污染剥离 + 索引富化（beta.21）：LLM 成稿常把召回提示抄进正文，
   // 且成稿词汇局限于会话实例——富化生成换皮说法，检索召回面实质扩大
-  let drafted = stripLoreskillBoilerplate(await callDistillModel(deps.chat, deps.transcriptText, deps.name, deps.instruction)).body
+  const stripResult = stripLoreskillBoilerplate(await callDistillModel(deps.chat, deps.transcriptText, deps.name, deps.instruction))
+  let drafted = stripResult.body
+  if (stripResult.stripped > 0) {
+    const { logEvent } = await import('./log.js')
+    logEvent('warn', 'distill.strip', { name: deps.name, lines: stripResult.stripped })
+  }
   if (deps.config.enrichTriggers) {
     const section = await enrichSkillTriggers(deps.chat, drafted)
     if (section !== null) drafted = drafted.trimEnd() + section
@@ -429,11 +436,12 @@ export async function distillAndSave(deps: {
         drafted: merged,
         merged: { into: similar.name, similarity: similar.score, method: similar.method },
         save: r,
+        stripped: stripResult.stripped,
       }
     }
   }
   const r = await saveSkill(deps.repo, deps.repoDir, deps.name, drafted, deps.saveOpts ?? {})
-  return { finalName: deps.name, drafted, save: r }
+  return { finalName: deps.name, drafted, save: r, stripped: stripResult.stripped }
 }
 
 

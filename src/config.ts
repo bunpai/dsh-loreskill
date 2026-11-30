@@ -47,6 +47,8 @@ export interface Config {
   distillModel: string
   /** 体内沉淀反思提醒：每 N 个用户轮次提醒一次（0=关闭）。 */
   distillReminderTurns: number
+  /** 事件驱动触发的工作量门槛：成功执行类工具结果数（验证证据双倍权重），低于此数不提醒 */
+  distillReminderMinWork: number
   /** 沉淀时索引富化：save/distill 落盘前用沉淀模型生成 8-12 条「用户可能的说法」
    *  触发短语追加进正文——BM25 靠词汇重叠，换皮说法从此也能命中（beta.21）。 */
   enrichTriggers: boolean
@@ -85,6 +87,7 @@ export const DEFAULT_CONFIG: Config = {
   distillProvider: '',
   distillModel: '',
   distillReminderTurns: 10,
+  distillReminderMinWork: 3,
   enrichTriggers: true,
   gitCommit: true,
   promptIndexMaxSkills: 15,

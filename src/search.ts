@@ -85,6 +85,22 @@ function buildDocs(entries: SkillEntry[], includeBody: boolean): Bm25Doc[] {
   })
 }
 
+/** 覆盖比例压分（beta.22，实机评估台校准）：查询的 content terms（bigram/英文词，
+ *  单 CJK 字不算）中命中文档的比例——真实任务查询覆盖大部分领域词汇（实测 ≥0.63），
+ *  闲聊/噪音只零散命中常见教学词汇（实测 ≤0.38）。比例是信号，计数不是。
+ *  与触发短语富化是同一设计的两半：富化把口语词汇桥进索引抬高真实查询覆盖率，
+ *  压分杀掉词汇不对齐的噪音。精度优先——漏召静默，误召训练模型无视注入（Windows 实证）。 */
+export function coverageFactor(query: string, docText: string): { ratio: number; factor: number } {
+  const terms = [...new Set(tokenizeBM25(query).filter(t => t.length > 1))]
+  if (terms.length === 0) return { ratio: 1, factor: 1 }  // 无 content terms 无法度量，不罚
+  const doc = docText.toLowerCase()
+  let hits = 0
+  for (const t of terms) if (doc.includes(t)) hits++
+  const ratio = hits / terms.length
+  const factor = ratio >= 0.5 ? 1.0 : ratio >= 0.35 ? 0.4 : 0.1
+  return { ratio, factor }
+}
+
 export function rankBm25(entries: SkillEntry[], query: string, config: Config): ScoredSkill[] {
   if (entries.length === 0) return []
   const docs = buildDocs(entries, config.includeBodyInSearch)
@@ -111,6 +127,9 @@ export function rankBm25(entries: SkillEntry[], query: string, config: Config): 
     }
     // 完整 query 命中 name 仍是强信号
     if (ql.length >= 3 && e.name.toLowerCase().includes(ql)) score += 10
+    // 覆盖压分：search 里只重排（不过滤），recall 阈值路径里杀噪音——精度优先
+    const cov = coverageFactor(query, e.name + ' ' + e.description + ' ' + e.body)
+    score *= cov.factor
     return { name: e.name, description: e.description, score, path: e.dir + '/SKILL.md' }
   })
     .filter(s => s.score > 0)

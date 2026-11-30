@@ -216,19 +216,28 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
   return dispose
 }
 
-// ---------- 周期沉淀反思提醒（beta.18） ----------
+// ---------- 事件驱动沉淀反思提醒（beta.18 引入，beta.22 改事件驱动） ----------
 /**
- * wireDistillReminder —— hermes 式反思触发器：每 N 个用户轮次提醒一次
- * 「这段会话有没有值得沉淀的」。与 auto-distill 外部裁判互补——agent 体内
- * 亲历会话，对什么值得沉淀的判断质量天然高一层；外部裁判是事后重建。
+ * wireDistillReminder —— 事件驱动反思触发器（beta.22 顾问修正②，替代 cadence 版）。
+ * 「这段会话有没有值得沉淀的」——但只在有证据表明工作完成时才问。
  *
- * 机制：pre-step 瀑布钩子按 payload.turn 计节奏；每 agent 首次观察只记基线
- * （首轮不提醒——会话刚开始没有内容可沉淀），turn - 基线 >= distillReminderTurns
- * 时注入一次并把基线重置为当前轮。distillReminderTurns=0 关闭。
- * 与 recall 同约束：只数有真实用户消息的轮次（插件消息不算），工具门控，绝不 throw。
+ * 设计（顾问定型）：任务完成+有验证结果时提醒一次；10 轮 cadence 只作节流不作触发；
+ * 触发后清零工分——同一批工作绝不重复提醒（压缩后插件内存状态仍在，天然防重复）。
+ *
+ * 工分机制（tools/result 观测）：
+ *   成功执行类工具（bash/run_code/edit/write/multi_edit）+1；
+ *   输出含验证模式（pass/✓/success/ok/通过/成功）再 +1——验证过的工作双倍权重；
+ *   loreskill save/distill 成功 → 清零（体内沉淀已完成，无需再提醒）。
+ *
+ * 触发条件（pre-step，全部满足）：
+ *   1. 真实用户文本消息进入（任务边界——用户发新消息说明上一段工作收尾了）
+ *   2. workUnits >= distillReminderMinWork（默认 3）
+ *   3. turn - lastReminderTurn >= distillReminderTurns（节流，默认 10）
+ *   4. 工具门控（无 loreskill 工具的 agent 提醒了也兑现不了）
+ * distillReminderTurns=0 整体关闭。绝不 throw。
  */
 function distillReminderNotice(): RecallUserMessage {
-  const text = '[LoreSkill 沉淀提醒] 如果这段会话至今出现了可复用的做法、排障路径、或用户纠正点，现在就用 loreskill action=save 亲手撰写技能——你亲历了这段会话，你是最好的作者：description 先写能力/问题类型再写领域实例，命令逐字保真，用户纠正记入「历史教训」小节；会话里反复执行的稳定命令用 cli 参数一并固化成 scripts/cli.py。只有内容又长又杂自己写不动时，才用 action=distill（session 传 last）借沉淀模型成稿。没有可沉淀的内容就忽略本条——不要为凑数硬写。'
+  const text = '[LoreSkill 沉淀提醒] 刚完成的这段工作里如果有可复用的做法、排障路径、或用户纠正点，现在就用 loreskill action=save 亲手撰写技能——你亲历了这段会话，你是最好的作者：description 先写能力/问题类型再写领域实例，命令逐字保真，用户纠正记入「历史教训」小节；反复执行的稳定命令用 cli 参数一并固化成 scripts/cli.py。只有内容又长又杂自己写不动时，才用 action=distill（session 传 last）借沉淀模型成稿。没有可沉淀的内容就忽略本条——不要为凑数硬写。'
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: 'plugin:dsh-loreskill', form: 'notice', summary: '沉淀反思提醒' },
@@ -241,25 +250,85 @@ export interface DistillReminderDeps {
   hasTool?: (agent: unknown) => boolean
 }
 
-export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): () => void {
-  // 每 agent 的基线轮次：首次观察或上次提醒时的 turn
-  const baselines = new WeakMap<object, number>()
+interface ReminderWork {
+  units: number
+  lastReminderTurn: number
+}
 
-  const dispose = (ctx as unknown as {
+/** 验证模式：输出里出现这些信号说明工作到达了可验证的终点 */
+const VERIFY_RE = /(pass|passed|✓|success|succeeded|编译成功|构建成功|测试通过|验证通过|\bok\b)/i
+
+/** 执行类工具：产生实质工作证据的工具名前缀 */
+const WORK_TOOL_RE = /^(bash|run_code|edit|write|multi_edit|python)/
+
+/** 从工具结果防御性提取文本（形状不确定，截 2000 字符够用） */
+function resultText(result: unknown): string {
+  try {
+    if (result === null || typeof result !== 'object') return ''
+    const r = result as Record<string, unknown>
+    for (const key of ['output', 'content', 'text']) {
+      const v = r[key]
+      if (typeof v === 'string') return v.slice(0, 2000)
+      if (Array.isArray(v)) {
+        return v.map(p => (p !== null && typeof p === 'object' ? String((p as Record<string, unknown>).text ?? '') : '')).join('\n').slice(0, 2000)
+      }
+    }
+    return ''
+  } catch { return '' }
+}
+
+export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): () => void {
+  const work = new WeakMap<object, ReminderWork>()
+
+  const stateFor = (agent: unknown): ReminderWork | undefined => {
+    if (agent === null || typeof agent !== 'object') return undefined
+    const key = agent as object
+    let st = work.get(key)
+    if (st === undefined) { st = { units: 0, lastReminderTurn: 0 }; work.set(key, st) }
+    return st
+  }
+
+  // ── 工分观测：tools/result ──
+  const disposeResults = (ctx as unknown as {
+    on: (event: string, fn: (exec: Record<string, unknown>, result: Record<string, unknown>) => void) => () => void
+  }).on('tools/result', (exec, result) => {
+    try {
+      const config = deps.getConfig()
+      if (!config.distillReminderTurns || config.distillReminderTurns <= 0) return
+      const agent = exec?.agent
+      const st = stateFor(agent)
+      if (st === undefined) return
+      if (result?.isError === true) return
+      const name = String(exec?.name ?? '')
+      // 体内沉淀完成信号：save/distill 成功 → 清零不提醒
+      if (name === 'loreskill') {
+        const action = String((exec?.arguments as Record<string, unknown> | undefined)?.action ?? '')
+        if (action === 'save' || action === 'distill') st.units = 0
+        return
+      }
+      if (!WORK_TOOL_RE.test(name)) return
+      st.units += 1
+      // 验证证据双倍权重：测试通过/构建成功/一切 ok 的输出
+      if (VERIFY_RE.test(resultText(result))) st.units += 1
+    } catch { /* 观测绝不 throw */ }
+  })
+
+  // ── 触发：pre-step 任务边界 ──
+  const disposePreStep = (ctx as unknown as {
     on: (event: string, fn: (payload: PreStepPayload, next: WaterfallNext) => Promise<PreStepDecision>) => () => void
   }).on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     try {
       const config = deps.getConfig()
-      const interval = config.distillReminderTurns
-      if (!interval || interval <= 0) return decision
+      const throttle = config.distillReminderTurns
+      if (!throttle || throttle <= 0) return decision
       if (decision.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
       const incoming = payload.messages ?? []
       if (incoming.length === 0) return decision
       const turn = payload.turn
       if (turn === undefined || turn < 1) return decision
 
-      // 只数有真实用户内容的轮次（插件通知/steer 不推进节奏）
+      // 任务边界：真实用户文本消息进入（插件通知/steer 不算）
       let hasUserText = false
       for (const m of incoming) {
         if (isPluginSourced(m)) continue
@@ -267,19 +336,17 @@ export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): ()
       }
       if (!hasUserText) return decision
 
-      // 工具门控：没有 loreskill 工具的 agent 提醒了也兑现不了
       if (deps.hasTool !== undefined && !deps.hasTool(payload.agent)) return decision
 
-      const agentKey = payload.agent as unknown as object
-      if (agentKey === null || typeof agentKey !== 'object') return decision
-      const baseline = baselines.get(agentKey)
-      if (baseline === undefined) {
-        // 首次观察：只记基线不提醒（会话刚开始/插件中途加载，没有内容可沉淀）
-        baselines.set(agentKey, turn)
-        return decision
-      }
-      if (turn - baseline < interval) return decision
-      baselines.set(agentKey, turn)
+      const st = stateFor(payload.agent)
+      if (st === undefined) return decision
+      const minWork = config.distillReminderMinWork ?? 3
+      if (st.units < minWork) return decision
+      if (st.lastReminderTurn > 0 && turn - st.lastReminderTurn < throttle) return decision
+
+      // 触发：清零工分（同一批工作不重复提醒）+ 记轮次
+      st.units = 0
+      st.lastReminderTurn = turn
       logEvent('info', 'distill.reminder', { turn })
       return { ...decision, messages: [...decision.messages, distillReminderNotice()] }
     } catch (e) {
@@ -287,5 +354,6 @@ export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): ()
       return decision
     }
   })
-  return dispose
+
+  return () => { disposeResults(); disposePreStep() }
 }
