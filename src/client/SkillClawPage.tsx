@@ -21,7 +21,7 @@ interface ListPayload { repoDir: string; retrieval: string; skills: SkillRow[] }
 interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string }
 
 const CSS = [
-':root{--skc-violet:var(--color-violet-500,var(--dsw-alias-state-business-primary));--skc-cyan:var(--color-teal-500,var(--dsw-alias-brand-primary));--skc-line:color-mix(in srgb, var(--skc-violet) 20%, var(--dsw-alias-border-l2))}',
+'.skc-root{--skc-violet:var(--color-violet-500,var(--dsw-alias-state-business-primary,#8b5cf6));--skc-cyan:var(--color-teal-500,#0e9f8e);--skc-line:color-mix(in srgb, var(--skc-violet) 20%, var(--dsw-alias-border-l2))}',
 '.skc-root{min-width:0;height:100%;overflow-y:auto;overscroll-behavior:contain;color:var(--dsw-alias-label-primary);flex-direction:column;gap:14px;display:flex;padding:2px 2px 28px;scrollbar-gutter:stable}',
 '.skc-root *,.skc-root :before,.skc-root :after{box-sizing:border-box}',
 '.skc-hero{border:1px solid var(--skc-line);background:radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--skc-violet) 13%, transparent), transparent 44%), linear-gradient(115deg, color-mix(in srgb, var(--skc-cyan) 5%, transparent), transparent 55%), var(--dsw-alias-bg-layer-1);box-shadow:0 8px 26px color-mix(in srgb, var(--skc-violet) 7%, transparent);border-radius:16px;grid-template-columns:minmax(240px,1fr) auto;gap:12px 24px;padding:18px 20px 15px;display:grid;position:relative;overflow:hidden}',
@@ -31,7 +31,7 @@ const CSS = [
 '.skc-title-row h2{letter-spacing:-.025em;margin:0;font-size:22px;line-height:1.2}',
 '.skc-sub{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;margin:6px 0 0;font-size:11.5px;line-height:1.5}',
 '.skc-sub code{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-primary);background:color-mix(in srgb, var(--dsw-alias-label-secondary) 12%, transparent);border-radius:5px;padding:0 5px;font-size:10.5px}',
-'.skc-stats{grid-template-columns:repeat(4,minmax(64px,1fr));align-self:start;gap:7px;margin:0;display:grid}',
+'.skc-stats{grid-template-columns:repeat(4,minmax(92px,max-content));align-self:start;gap:7px;margin:0;display:grid;justify-content:end}',
 '.skc-stat{border:1px solid color-mix(in srgb, var(--skc-violet) 13%, var(--dsw-alias-border-l2));background:color-mix(in srgb, var(--dsw-alias-bg-layer-1) 72%, transparent);border-radius:10px;min-width:0;padding:8px 10px 7px}',
 '.skc-stat dt{color:var(--dsw-alias-label-secondary);white-space:nowrap;font-size:9px}',
 '.skc-stat dd{font-variant-numeric:tabular-nums;margin:2px 0 0;font-size:20px;font-weight:720;line-height:1.1}',
@@ -108,7 +108,7 @@ const CSS = [
 '.skc-chev{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;transition:transform .18s ease;font-size:10px;color:var(--skc-cyan);font-weight:700}',
 '.skc-chev-off{transform:rotate(-90deg)}',
 '.skc-fold-n{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-variant-numeric:tabular-nums;margin-left:auto;letter-spacing:.04em;font-weight:500;font-size:9.5px}',
-'@media (max-width:640px){.skc-hero{grid-template-columns:minmax(0,1fr)}.skc-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}',
+'@media (max-width:860px){.skc-hero{grid-template-columns:minmax(0,1fr)}.skc-stats{grid-template-columns:repeat(2,minmax(0,1fr));justify-content:stretch}}',
 ].join('\n')
 
 type SortMode = 'name' | 'loads'
