@@ -1,7 +1,7 @@
 /**
- * SkillClawSettings —— 设置卡片（settings.section）。
+ * LoreSkillSettings —— 设置卡片（settings.section）。
  *
- * 数据通道：host 半 /api/dsh-skillclaw——
+ * 数据通道：host 半 /api/dsh-loreskill——
  *   GET  ?view=settings → { config（生效值）, user（用户层）, locked（组合层锁）, file }
  *   POST {config}       → 白名单校验 → 写用户层 → 活应用（repo.configure 换根）
  * 文案原则：白话标题 + 一行效果说明 + 单位/默认值标注；embedding 字段仅在
@@ -73,7 +73,7 @@ function Chk({ title, k, hint, locked, draft, set }: FieldProps & { title: strin
   </div></div>
 }
 
-export function SkillClawSettings() {
+export function LoreSkillSettings() {
   const [payload, setPayload] = useState<SettingsPayload>()
   const [draft, setDraft] = useState<Record<string, unknown>>()
   const [error, setError] = useState<string>()
@@ -83,7 +83,7 @@ export function SkillClawSettings() {
   useEffect(() => {
     void (async () => {
       try {
-        const r = await fetch('/api/dsh-skillclaw?view=settings')
+        const r = await fetch('/api/dsh-loreskill?view=settings')
         if (!r.ok) throw new Error('HTTP ' + r.status)
         const p = await r.json() as SettingsPayload
         setPayload(p); setDraft({ ...p.config })
@@ -98,7 +98,7 @@ export function SkillClawSettings() {
     // 复制诊断包到剪贴板：他机排障时用户一键发给开发者。内容无密钥无会话内容。
     setNotice(undefined)
     try {
-      const r = await fetch('/api/dsh-skillclaw?view=diag')
+      const r = await fetch('/api/dsh-loreskill?view=diag')
       if (!r.ok) throw new Error('HTTP ' + r.status)
       const text = JSON.stringify(await r.json(), null, 2)
       try { await navigator.clipboard.writeText(text) } catch {
@@ -116,7 +116,7 @@ export function SkillClawSettings() {
   const save = async () => {
     setSaving(true); setNotice(undefined); setError(undefined)
     try {
-      const r = await fetch('/api/dsh-skillclaw', {
+      const r = await fetch('/api/dsh-loreskill', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ config: draft }),
       })
@@ -124,33 +124,33 @@ export function SkillClawSettings() {
       if (!r.ok || body.ok !== true) throw new Error(body.error ?? 'HTTP ' + r.status)
       setDraft({ ...body.config })
       setNotice('已保存' + ((body.ignored ?? []).length > 0 ? '（忽略：' + (body.ignored ?? []).join('、') + '）' : ''))
-      window.dispatchEvent(new CustomEvent('dsh-skillclaw:config-saved'))
+      window.dispatchEvent(new CustomEvent('dsh-loreskill:config-saved'))
     } catch (e) { setError(String(e)) }
     setSaving(false)
   }
 
-  if (error !== undefined && payload === undefined) return <section className='sc-settings'><style>{styles}</style><h2>SkillClaw</h2><p role='alert'>{'无法读取设置：' + error}</p></section>
-  if (payload === undefined || draft === undefined) return <section className='sc-settings'><style>{styles}</style><h2>SkillClaw</h2><p>加载中…</p></section>
+  if (error !== undefined && payload === undefined) return <section className='sc-settings'><style>{styles}</style><h2>LoreSkill</h2><p role='alert'>{'无法读取设置：' + error}</p></section>
+  if (payload === undefined || draft === undefined) return <section className='sc-settings'><style>{styles}</style><h2>LoreSkill</h2><p>加载中…</p></section>
 
   const d = draft
   const retrieval = String(d.retrieval ?? 'bm25')
   return <section className='sc-settings'><style>{styles}</style>
-    <h2>SkillClaw</h2>
-    <p>把 SkillClaw 共享技能仓接进 DSH：主 agent 用 skillclaw 工具按需检索/加载技能，加载次数回写遥测，会话可沉淀为新技能并固化成 CLI。</p>
+    <h2>LoreSkill</h2>
+    <p>把 LoreSkill 共享技能仓接进 DSH：主 agent 用 loreskill 工具按需检索/加载技能，加载次数回写遥测，会话可沉淀为新技能并固化成 CLI。</p>
     <div className='sc-card'>
       <fieldset>
         <legend>技能仓</legend>
         <p className='sc-legendsub'>共享仓的位置与加载口径。路径支持 ~ 展开。</p>
-        <Chk title='启用 skillclaw 工具' k='enabled' locked={locked.has('enabled')} draft={d} set={set}
-          hint='关闭后 agent 不再看到 skillclaw 工具（本面板与 API 不受影响）。' />
+        <Chk title='启用 loreskill 工具' k='enabled' locked={locked.has('enabled')} draft={d} set={set}
+          hint='关闭后 agent 不再看到 loreskill 工具（本面板与 API 不受影响）。' />
         <Txt title='共享技能仓目录' k='repoDir' locked={locked.has('repoDir')} draft={d} set={set}
           placeholder='~/.skillclaw/local-share/default/skills'
-          hint='SkillClaw 共享仓的 skills 目录，每个子目录是一个技能（含 SKILL.md）。' />
+          hint='LoreSkill 共享仓的 skills 目录，每个子目录是一个技能（含 SKILL.md）。' />
         <Txt title='加载遥测文件' k='statsFile' locked={locked.has('statsFile')} draft={d} set={set}
           placeholder='~/.hermes/skills/skill_stats.json'
-          hint='skill_stats.json 路径：load 一次 inject_count +1，SkillClaw skills push/pull 共用此文件。' />
+          hint='skill_stats.json 路径：load 一次 inject_count +1，LoreSkill skills push/pull 共用此文件。' />
         <Num title='搜索默认返回条数' k='topK' unit='条' locked={locked.has('topK')} draft={d} set={set}
-          hint='agent 调 skillclaw search 且不指定 k 时返回的条数（默认 5）。' />
+          hint='agent 调 loreskill search 且不指定 k 时返回的条数（默认 5）。' />
         <Num title='技能正文上限' k='maxBodyChars' unit='字符' locked={locked.has('maxBodyChars')} draft={d} set={set}
           hint='load 返回的 SKILL.md 正文截断长度，防止超长正文爆上下文（默认 12000，0 = 不截断）。' />
         <Num title='仓目录重扫间隔' k='rescanIntervalMs' unit='毫秒' locked={locked.has('rescanIntervalMs')} draft={d} set={set}
@@ -199,7 +199,7 @@ export function SkillClawSettings() {
       </fieldset>
       <fieldset>
         <legend>沉淀模型（可选）</legend>
-        <p className='sc-legendsub'>{'skillclaw distill / 自动沉淀用的成稿模型。留空则回退读 ~/.skillclaw/config.yaml 的 llm 段；再没有则 distill 不可用（transcript + save 手动路径不受影响）。'}</p>
+        <p className='sc-legendsub'>{'loreskill distill / 自动沉淀用的成稿模型。留空则回退读 ~/.skillclaw/config.yaml 的 llm 段；再没有则 distill 不可用（transcript + save 手动路径不受影响）。'}</p>
         <div className='sc-row'><Name title='成稿模型' k='distillProvider + distillModel' /><div className='sc-field'>
           {(payload?.catalog?.groups ?? []).length > 0
             ? <select
@@ -223,7 +223,7 @@ export function SkillClawSettings() {
       </fieldset>
       <fieldset>
         <legend>自动沉淀</legend>
-        <p className='sc-legendsub'>{'evolve 式定时管道：扫最近会话 → 模型判定值不值得沉淀 → 候选队列或直接入仓。会话内可随时让主 agent 调 skillclaw 工具的 distill/save 动作手动沉淀。'}</p>
+        <p className='sc-legendsub'>{'evolve 式定时管道：扫最近会话 → 模型判定值不值得沉淀 → 候选队列或直接入仓。会话内可随时让主 agent 调 loreskill 工具的 distill/save 动作手动沉淀。'}</p>
         <Num title='扫描间隔' k='autoDistillIntervalMs' unit='毫秒（0=关闭）' locked={locked.has('autoDistillIntervalMs')} draft={d} set={set}
           hint='例如 600000 = 每 10 分钟扫一次最近会话做判定；默认 0 关闭。' />
         <div className='sc-row'><Name title='判定通过后的去向' k='autoDistillMode' /><div className='sc-field'>
@@ -240,15 +240,15 @@ export function SkillClawSettings() {
       </fieldset>
       <fieldset>
         <legend>会话沉淀</legend>
-        <p className='sc-legendsub'>skillclaw sessions/transcript/save 动作读写的位置。</p>
+        <p className='sc-legendsub'>loreskill sessions/transcript/save 动作读写的位置。</p>
         <Txt title='会话记录目录' k='sessionsDir' locked={locked.has('sessionsDir')} draft={d} set={set}
           placeholder='~/.dsh/sessions'
           hint='DSH 会话 jsonl 所在目录；transcript 从这里提取会话摘要。' />
         <Num title='会话摘要上限' k='maxTranscriptChars' unit='字符' locked={locked.has('maxTranscriptChars')} draft={d} set={set}
           hint='transcript 输出的压缩摘要长度上限（默认 16000）。' />
         <Txt title='演化运行日志' k='evolveLog' locked={locked.has('evolveLog')} draft={d} set={set}
-          placeholder='~/SkillClaw/evolve_history.jsonl（可留空）'
-          hint='SkillClaw 上游演化管道的运行记录文件；配上后沉淀日志页签会显示「演化运行」事件，留空则不读。' />
+          placeholder='~/LoreSkill/evolve_history.jsonl（可留空）'
+          hint='上游 SkillClaw 演化管道的运行记录文件；配上后沉淀日志页签会显示「演化运行」事件，留空则不读。' />
       </fieldset>
       <div className='sc-actions'>
         <button onClick={() => void save()} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
@@ -256,7 +256,7 @@ export function SkillClawSettings() {
         {notice !== undefined && <span className='sc-note'>{notice}</span>}
       </div>
       {error !== undefined && <p role='alert'>{error}</p>}
-      <p className='sc-note'>{'用户层文件：' + (payload.file ?? '~/.dsh/skillclaw/settings.json') + '（最高优先：GUI 保存的值盖过 cordis.patch.yml，patch 仅作初始值）。'}</p>
+      <p className='sc-note'>{'用户层文件：' + (payload.file ?? '~/.dsh/loreskill/settings.json') + '（最高优先：GUI 保存的值盖过 cordis.patch.yml，patch 仅作初始值）。'}</p>
     </div>
   </section>
 }

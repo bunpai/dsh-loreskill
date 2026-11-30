@@ -1,6 +1,6 @@
-# dsh-skillclaw
+# dsh-loreskill
 
-把 SkillClaw 共享技能仓接入 DSH 的插件：**索引式渐进披露**（技能名+简介注入
+把 LoreSkill 共享技能仓接入 DSH 的插件：**索引式渐进披露**（技能名+简介注入
 system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分靠 search）
 + **会话沉淀**（DSH 会话 → SKILL.md → scripts/cli.py 脚手架）。
 
@@ -12,9 +12,9 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 
 ## 机制
 
-- 注册一个 `skillclaw` 工具，8 个 action（见下表）
+- 注册一个 `loreskill` 工具，8 个 action（见下表）
 - **system prompt 技能索引**：每次组装 prompt 时把仓内技能的名字+一行简介
-  （workspace 技能带 ◈ 绑定路径标注）注入 `## SkillClaw shared skill repo`
+  （workspace 技能带 ◈ 绑定路径标注）注入 `## LoreSkill shared skill repo`
   section，条数上限 `promptIndexMaxSkills`（默认 15，0=关闭）。模型靠识别
   而非探索——看见匹配的条目就会 load；超出上限的长尾靠 search 补
 - **主动召回（beta.7）**：不等模型自己想起来——`agent/pre-step` 瀑布钩子里对每条
@@ -24,10 +24,10 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
   workspace 技能不跨域召回；插件来源消息跳过防自喂循环；任何异常静默直通
 - 技能不进原生 catalog（catalog 无感），正文按需 load
 - `load` 每次回写 `skill_stats.json`（`inject_count+1` + `last_injected_at`，
-  新条目 `effectiveness=0.5` 与 SkillClaw `record_injection` 中性先验一致），
-  SkillClaw 的 push 质量门 / 演化回路照常工作
+  新条目 `effectiveness=0.5` 与 LoreSkill `record_injection` 中性先验一致），
+  LoreSkill 的 push 质量门 / 演化回路照常工作
 - `save` / `crystallize` 把主 agent 提炼的结果落盘为技能草稿 + CLI 脚手架，
-  供 skillclaw push/pull 双向同步回 SkillClaw 仓
+  供 loreskill push/pull 双向同步回 LoreSkill 仓
 
 ## 工具动作
 
@@ -65,10 +65,10 @@ glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不�
 `cordis.patch.yml` 同 id 覆写（见"已知坑"）：
 
 ```yaml
-- id: dsh-skillclaw
+- id: dsh-loreskill
   config:
-    repoDir: $DSH_HOME/skillclaw/repo                  # DSH 专属技能仓（与 hermes 时代共享仓物理隔离）
-    statsFile: $DSH_HOME/skillclaw/skill_stats.json    # 空串=不记遥测
+    repoDir: $DSH_HOME/loreskill/repo                  # DSH 专属技能仓（与 hermes 时代共享仓物理隔离）
+    statsFile: $DSH_HOME/loreskill/skill_stats.json    # 空串=不记遥测
     sessionsDir: ~/.dsh/sessions                       # DSH 会话落盘目录
     topK: 5
     maxBodyChars: 12000
@@ -105,7 +105,7 @@ glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不�
 
 - 开 `autoDistillIntervalMs` 后插件每 tick 扫最近 N 个会话：太短的跳过 → 沉淀模型 judge（值得沉淀？名字？理由？）→ `autoDistillMode` 决定**进候选队列**（面板「沉淀日志」页签采纳/忽略）或**直接入仓**。
 - 已判过的会话记录在 `auto-distill.json`（用户层配置旁），不会重复判定；面板时间线有独立的自动沉淀事件流。
-- **会话内提交**：让主 agent 调 `skillclaw distill`（成稿入仓）或 API `POST {auto:{op:'submit',sessionId}}`（跳过 judge 直接成稿，可选 name）。
+- **会话内提交**：让主 agent 调 `loreskill distill`（成稿入仓）或 API `POST {auto:{op:'submit',sessionId}}`（跳过 judge 直接成稿，可选 name）。
 - API：`GET ?view=candidates`；`POST {auto:{op:'approve'|'dismiss'|'tick'|'submit', sessionId?, name?}}`（tick 为手动触发一次扫描）。
 - API key 解析链：`apiKey` 直给 → 进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段（宿主 provider 存的 key 也能复用）。
 
@@ -129,17 +129,17 @@ embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyE
 
 注意：插件**不调用** SkillClaw 的 evolve_server 管道（session_judge/summarizer/skill_verifier 是上游服务内管道），沉淀成稿只借它的模型配置，理解/提炼发生在 distill 模型或主 agent 自身。
 
-> **跨机器安装注意**：全新机器上若不配置，`distill` 会回退到 `~/.skillclaw/config.yaml` 的 llm 段（通常是本机 127.0.0.1 网关）——网关没跑就是 `TypeError: fetch failed`。**装好第一件事：设置 → SkillClaw → 沉淀模型，从目录里选一个可用模型**（如 cpa/deepseek-v4-1-flash），或在 patch 里钉 `distillProvider`/`distillModel`。
+> **跨机器安装注意**：全新机器上若不配置，`distill` 会回退到 `~/.skillclaw/config.yaml` 的 llm 段（通常是本机 127.0.0.1 网关）——网关没跑就是 `TypeError: fetch failed`。**装好第一件事：设置 → LoreSkill → 沉淀模型，从目录里选一个可用模型**（如 cpa/deepseek-v4-1-flash），或在 patch 里钉 `distillProvider`/`distillModel`。
 - **稀疏存储**：GUI 保存时只把与「默认+patch 基线」不同的键写进用户层——未来 patch 改初值不会被旧快照吞掉。
 
 ### 技能仓目录（beta.10 起）
 
-插件使用 **DSH 专属技能仓** `$DSH_HOME/skillclaw/repo`（生产即 `~/.dsh/skillclaw/repo`），不再与 hermes 时代的 `~/.skillclaw/local-share` 共享仓混用。三个路径默认值都感知 `DSH_HOME` 环境变量：
+插件使用 **DSH 专属技能仓** `$DSH_HOME/loreskill/repo`（生产即 `~/.dsh/loreskill/repo`），不再与 hermes 时代的 `~/.skillclaw/local-share` 共享仓混用。三个路径默认值都感知 `DSH_HOME` 环境变量：
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `repoDir` | `$DSH_HOME/skillclaw/repo` | 技能仓（<name>/SKILL.md 一层） |
-| `statsFile` | `$DSH_HOME/skillclaw/skill_stats.json` | 加载遥测 |
+| `repoDir` | `$DSH_HOME/loreskill/repo` | 技能仓（<name>/SKILL.md 一层） |
+| `statsFile` | `$DSH_HOME/loreskill/skill_stats.json` | 加载遥测 |
 | `sessionsDir` | `$DSH_HOME/sessions` | 会话日志根（sessions/transcript/distill 用） |
 
 **从 beta.9 及更早升级**：若你的用户层设置（设置页保存过）里显式存了 `repoDir`，用户层优先——行为不变、不会失联；想迁到新仓：把旧仓里的技能目录拷进新仓（或直接在设置页把 repoDir 改成新路径），旧仓原样保留不影响。
@@ -166,24 +166,24 @@ embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyE
 
 ## 设置卡片（settings.section）
 
-设置弹窗左侧导航多一个 **SkillClaw** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。
+设置弹窗左侧导航多一个 **LoreSkill** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。
 
 三层配置合成（与 dsh-mastermind 相反，用户拍板版）：
 
-- **默认**（config.ts DEFAULT_CONFIG）→ **组合层**（cordis.patch.yml config:，仅作初始值）→ **用户层**（<DSH_HOME|~/.dsh>/skillclaw/settings.json，GUI 写回，最高优先）。
+- **默认**（config.ts DEFAULT_CONFIG）→ **组合层**（cordis.patch.yml config:，仅作初始值）→ **用户层**（<DSH_HOME|~/.dsh>/loreskill/settings.json，GUI 写回，最高优先）。
 - 全字段可编辑、无锁定。patch 只在用户层没存过某键时提供初始值；卡片回读的即合成后生效值。
 - 注意：保存一次会把卡片上全部有效值写进用户层——之后 patch 再改这些键不生效（GUI 是主）；要恢复 patch 生效就删 settings.json。
-- 保存走 POST /api/dsh-skillclaw（{config}）→ sanitizeUserConfig 白名单+类型校验，未知键剥到 ignored 并在界面回显 → writeUserConfigSync 落盘 → 活应用（repo.configure 换根即失效缓存）。重启后从用户层恢复。
+- 保存走 POST /api/dsh-loreskill（{config}）→ sanitizeUserConfig 白名单+类型校验，未知键剥到 ignored 并在界面回显 → writeUserConfigSync 落盘 → 活应用（repo.configure 换根即失效缓存）。重启后从用户层恢复。
 
 ## 面板（client 半）
 
-左侧栏「全局面板」里多一个 **SkillClaw** 入口 → 打开全局 main 面板页：
+左侧栏「全局面板」里多一个 **LoreSkill** 入口 → 打开全局 main 面板页：
 
 - 技能表格：名称 / 描述 / 资源目录 / **加载次数**（读 statsFile 的 inject_count）。
 - 过滤框客户端过滤；**刷新**按钮走 host API 重新拉表（repo 有 10s 重扫缓存）。
-- 点行展开 → `GET /api/dsh-skillclaw?view=load&name=X` 拉 SKILL.md 正文预览（截 4000 字）。
+- 点行展开 → `GET /api/dsh-loreskill?view=load&name=X` 拉 SKILL.md 正文预览（截 4000 字）。
 
-数据通道 `src/api.ts`：`ctx.inject(['webServer'])` 挂 `/api/dsh-skillclaw`
+数据通道 `src/api.ts`：`ctx.inject(['webServer'])` 挂 `/api/dsh-loreskill`
 （?view=list|load），`trustedRequest` 只信回环 + 同源。client 代码在
 `src/client/`，构建时转 CJS 装进 `window.__ModuleLoader__` 壳（照
 dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
@@ -195,10 +195,10 @@ dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
 在目标机器的某个 profile 里（以 headless 为例；desktop 走 GUI 插件管理）：
 
 ```bash
-dsh plugin --profile <profile> add "github:bunpai/dsh-skillclaw#v0.1.0-beta.1"
+dsh plugin --profile <profile> add "github:bunpai/dsh-loreskill#v0.1.0-beta.1"
 ```
 
-`add` 会自动把 `dsh-skillclaw` 写进 `dsh.profile.bundles` 并装好依赖（实测 dsh 0.2.0-rc.2）；
+`add` 会自动把 `dsh-loreskill` 写进 `dsh.profile.bundles` 并装好依赖（实测 dsh 0.2.0-rc.2）；
 个别版本若无此行为，手动把插件名加进 bundles 数组再 `dsh plugin --profile <profile> install`。
 
 
@@ -208,10 +208,10 @@ prebuilt `lib/` 已提交进仓，github: 安装**不需要**在目标机器上�
 ### 本地开发安装
 
 ```bash
-git clone https://github.com/bunpai/dsh-skillclaw.git
-cd dsh-skillclaw && npm install && node scripts/build.mjs   # tsc transpile → lib/
+git clone https://github.com/bunpai/dsh-loreskill.git
+cd dsh-loreskill && npm install && node scripts/build.mjs   # tsc transpile → lib/
 dsh plugin --profile <profile> add "link:$(pwd)"
-# 手动把 "dsh-skillclaw" 加进该 profile package.json 的 dsh.profile.bundles，然后：
+# 手动把 "dsh-loreskill" 加进该 profile package.json 的 dsh.profile.bundles，然后：
 dsh plugin --profile <profile> install
 ```
 
@@ -221,16 +221,16 @@ dsh plugin --profile <profile> install
 - 解压链不可用时 `action=sessions` 会显式返回 warning（不会静默返空）。
 日志与诊断
 
-插件运行日志写在 **`<DSH_HOME|~/.dsh>/logs/skillclaw/skillclaw.jsonl`**（JSONL，
+插件运行日志写在 **`<DSH_HOME|~/.dsh>/logs/loreskill/loreskill.jsonl`**（JSONL，
 
 每条日志带 `src` 实例标记：`plugin@<version>` 为真实插件实例，`direct` 为裸 import 的测试/脚本。面板漏斗只聚合 `plugin@*`，测试进程即使误写进同一日志文件也不会污染转化率统计（beta.14 起）。
 超 512 KiB 轮转成 `.1` 只留一代）。记的是元数据——插件加载横幅（版本/平台/生效
 配置/关键路径）、每次工具调用的动作/成败/耗时、自动沉淀 tick 摘要、候选与提交操作、
 API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
 
-排障时不用手动翻文件：设置 → SkillClaw 卡片底部 **「复制诊断信息」** 一键复制
+排障时不用手动翻文件：设置 → LoreSkill 卡片底部 **「复制诊断信息」** 一键复制
 版本、生效配置、用户层、路径和日志尾部 100 行，粘贴发给开发者即可（内容可自查，
-无敏感信息）。等价 API：`GET /api/dsh-skillclaw?view=diag`。
+无敏感信息）。等价 API：`GET /api/dsh-loreskill?view=diag`。
 
 
 ## 跨平台（Windows / Linux / macOS）
@@ -270,7 +270,7 @@ API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
 | `test-edge.mjs` | repoDir 缺失等边界 |
 | `e2e-*.sh` | 隔离 `DSH_HOME=/tmp/...` 的 headless 真实 agent 端到端 |
 
-## SkillClaw 侧约定（本地 0.4.0 + 用户改动版）
+## LoreSkill 侧约定（本地 0.4.0 + 用户改动版）
 
 - 共享仓实体：`<name>/SKILL.md` + `versions/`（本插件忽略 versions/）
 - 遥测消费端：`skill_manager.py` `retrieve()` 按 embedding×effectiveness 加权 /

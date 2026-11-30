@@ -1,5 +1,5 @@
 /**
- * api —— /api/dsh-skillclaw：面板与设置卡片（client 半）的后端数据通道（host 半）。
+ * api —— /api/dsh-loreskill：面板与设置卡片（client 半）的后端数据通道（host 半）。
  *
  *   GET  ?view=list         → { repoDir, retrieval, skills: [{name,description,resources,injectCount}] }
  *   GET  ?view=load&name=X  → { name, description, body, resources }
@@ -75,7 +75,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 /** statsFile → {name: inject_count}；文件缺失/损坏回空表 */
 interface StatRow { inject: number; positive: number; negative: number; neutral: number; effectiveness: number; lastInjectedAt: string }
 
-/** 读 SkillClaw skill_stats.json 全量行（schema 与上游 record_injection 一致）。文件缺失/坏 → {} */
+/** 读 LoreSkill skill_stats.json 全量行（schema 与上游 record_injection 一致）。文件缺失/坏 → {} */
 async function statsFull(statsFile: string): Promise<Record<string, StatRow>> {
   try {
     const raw = JSON.parse(await readFile(expandHome(statsFile), 'utf8')) as Record<string, Record<string, unknown>>
@@ -132,7 +132,7 @@ async function evolveEvents(evolveLog: string): Promise<{ type: string; at: numb
   } catch { return [] }
 }
 
-/** 挂 /api/dsh-skillclaw；返回 { mounted } 供诊断 */
+/** 挂 /api/dsh-loreskill；返回 { mounted } 供诊断 */
 export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: boolean } {
   let mounted = false
   ctx.inject(['webServer'], webCtx => webCtx.effect(() => {
@@ -141,7 +141,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
     mounted = true
     return webServer.register({
       kind: 'exact',
-      path: '/api/dsh-skillclaw',
+      path: '/api/dsh-loreskill',
       handler: async (req, res) => {
         if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
         try {

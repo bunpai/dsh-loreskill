@@ -1,8 +1,8 @@
 /**
  * log —— 运行日志收集：结构化 JSONL 落盘，用于他机安装后的远程排障。
  *
- * 位置：<DSH_HOME|~/.dsh>/skillclaw/logs/skillclaw.jsonl——插件自留地内
- * （repo/stats/settings/logs 全在 skillclaw/ 下，与宿主日志区分离）。
+ * 位置：<DSH_HOME|~/.dsh>/loreskill/logs/loreskill.jsonl——插件自留地内
+ * （repo/stats/settings/logs 全在 loreskill/ 下，与宿主日志区分离）。
  * beta.10 之前在宿主 logs/ 区，首次写入时一次性拷贝迁移（不删旧文件）。
  * 按大小轮转：单文件超 512 KiB 改名 .1（只留一代，总量封顶 ~1 MB）。
  *
@@ -24,10 +24,10 @@ function dshHome(): string {
 }
 
 export function logDir(): string {
-  return path.join(dshHome(), 'skillclaw', 'logs')
+  return path.join(dshHome(), 'loreskill', 'logs')
 }
 
-/** 一次性迁移：beta.10 前日志在 <home>/logs/skillclaw/，拷贝过来保留历史
+/** 一次性迁移：beta.10 前日志在 <home>/logs/loreskill/，拷贝过来保留历史
  *  （转化统计读日志聚合，丢了可惜）。拷贝不删除——旧文件原样留底。 */
 let migrated = false
 function migrateLegacyLog(): void {
@@ -36,8 +36,8 @@ function migrateLegacyLog(): void {
   try {
     const target = logFile()
     if (existsSync(target)) return
-    const legacyDir = path.join(dshHome(), 'logs', 'skillclaw')
-    const legacy = path.join(legacyDir, 'skillclaw.jsonl')
+    const legacyDir = path.join(dshHome(), 'logs', 'loreskill')
+    const legacy = path.join(legacyDir, 'loreskill.jsonl')
     if (!existsSync(legacy)) return
     mkdirSync(logDir(), { recursive: true })
     copyFileSync(legacy, target)
@@ -47,7 +47,7 @@ function migrateLegacyLog(): void {
 }
 
 export function logFile(): string {
-  return path.join(logDir(), 'skillclaw.jsonl')
+  return path.join(logDir(), 'loreskill.jsonl')
 }
 
 /** 截断字符串字段，防失控体积 */

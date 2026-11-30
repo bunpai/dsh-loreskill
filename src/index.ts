@@ -1,9 +1,9 @@
 /**
- * dsh-skillclaw —— SkillClaw 共享技能仓的渐进式披露插件。
+ * dsh-loreskill —— LoreSkill 共享技能仓的渐进式披露插件。
  *
- * 架构：一个 skillclaw 工具 + 一行 systemPrompt 提示。
+ * 架构：一个 loreskill 工具 + 一行 systemPrompt 提示。
  * 技能不进 catalog、不占常驻上下文；load 回写 skill_stats.json 让
- * SkillClaw 的 push 质量门与演化回路照常工作。
+ * LoreSkill 的 push 质量门与演化回路照常工作。
  * 动作：list/search/load 查仓；sessions/transcript 看 DSH 会话；
  * save 会话沉淀为 draft 技能；crystallize 把稳定部分固化成 scripts/cli.py。
  *
@@ -14,12 +14,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
 import { SkillRepo, expandHome, type SkillEntry } from './repo.js'
-import { createSkillclawTool } from './tool.js'
+import { createLoreskillTool } from './tool.js'
 import { ConfigSchema } from './schema.js'
 import { wireApi } from './api.js'
 import { composeConfig, readUserConfigSync, userConfigPath } from './user-config.js'
 import { candidateOp, loadAutoState, markSessionDistilled, runAutoTick, submitSession, type AutoDeps } from './autodistill.js'
-import { callChat, readSkillclawLlmConfig, type ChatFn } from './distill.js'
+import { callChat, readLoreskillLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile, markPluginInstance } from './log.js'
 import { createRecallTracker, wireDistillReminder, wireRecall } from './recall.js'
 import path from 'node:path'
@@ -33,7 +33,7 @@ export function pluginVersion(): string {
   } catch { return 'unknown' }
 }
 
-export const name = 'dsh-skillclaw'
+export const name = 'dsh-loreskill'
 export const inject = ['tools', 'llm', 'systemPrompt']
 
 interface LlmStreamChunk { type?: string; text?: string; reason?: { kind?: string; failure?: unknown } }
@@ -76,14 +76,14 @@ export function apply(ctx: Context, patchConfig: Config) {
   const repo = new SkillRepo(state.config.repoDir, state.config.rescanIntervalMs)
 
   // 沉淀模型解析：DSH 模型目录（distillProvider/distillModel）优先，
-  // 空则回退 ~/.skillclaw/config.yaml 的 llm 段（与 SkillClaw 共用一个模型）。
+  // 空则回退 ~/.skillclaw/config.yaml 的 llm 段（与上游 SkillClaw 共用一个模型）。
   const resolveChat = async (): Promise<{ chat: ChatFn; source: string } | undefined> => {
     const c = state.config
     if (c.distillProvider !== '' && c.distillModel !== '') {
       const llm = ctx.llm as unknown as LlmLike
       return { chat: (sys, user) => chatViaDshLlm(llm, c.distillProvider, c.distillModel, sys, user), source: 'DSH 模型 ' + c.distillProvider + '/' + c.distillModel }
     }
-    const fb = await readSkillclawLlmConfig()
+    const fb = await readLoreskillLlmConfig()
     if (fb !== undefined) return { chat: (sys, user, temperature) => callChat(fb, sys, user, temperature ?? 0.3), source: '~/.skillclaw/config.yaml 的 llm 段' }
     return undefined
   }
@@ -141,8 +141,8 @@ export function apply(ctx: Context, patchConfig: Config) {
   const onDistilled = (sessionId: string, name?: string, size?: number): void => {
     void markSessionDistilled(autoDeps.stateFile, sessionId, { ...(name ? { name } : {}), ...(size !== undefined ? { size } : {}) }).catch(() => undefined)
   }
-  const disposeTool = ctx.tools.register(createSkillclawTool(repo, () => state.config, resolveChat, recallTracker, onDistilled))
-  // 子代理门控（recall 与 reminder 共享）：可见工具集没有 skillclaw 的 agent
+  const disposeTool = ctx.tools.register(createLoreskillTool(repo, () => state.config, resolveChat, recallTracker, onDistilled))
+  // 子代理门控（recall 与 reminder 共享）：可见工具集没有 loreskill 的 agent
   // （restricted spawn/fork）不注——指针无法兑现就是垃圾。scope key 即 agent 对象本身
   // （agent-loop createScope(loopCtx, this)），tools.get 与 presentation/dispatch
   // 走同一可见性解析器，restriction 语义正确。
@@ -151,7 +151,7 @@ export function apply(ctx: Context, patchConfig: Config) {
       if (agent === null || typeof agent !== 'object') return false
       const t = ctx.tools as unknown as { get?: (name: string, scope?: object) => unknown }
       if (typeof t.get !== 'function') return true // 老宿主无此方法 → fail-open 保旧行为
-      return t.get('skillclaw', agent as object) !== undefined
+      return t.get('loreskill', agent as object) !== undefined
     } catch { return true }
   }
   const disposeRecall = wireRecall(ctx, {
@@ -195,10 +195,10 @@ export function apply(ctx: Context, patchConfig: Config) {
   }
 
   const sectionText = (): string => {
-    const head = '## SkillClaw shared skill repo\n\n- Additional skills live in a SkillClaw shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the skillclaw tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body) to distill a conversation into a draft skill; distill (name, optional session/instruction) to auto-draft via the configured distill model when available; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.'
+    const head = '## LoreSkill shared skill repo\n\n- Additional skills live in a LoreSkill shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the loreskill tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body) to distill a conversation into a draft skill; distill (name, optional session/instruction) to auto-draft via the configured distill model when available; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.'
     const cap = state.config.promptIndexMaxSkills
     if (cap <= 0 || promptEntries.length === 0) {
-      return head + '\n- BEFORE answering how-to/experience/套路-style questions or starting non-trivial work, run skillclaw action=search with the task keywords: distilled skills hold proven know-how that beats re-deriving it.'
+      return head + '\n- BEFORE answering how-to/experience/套路-style questions or starting non-trivial work, run loreskill action=search with the task keywords: distilled skills hold proven know-how that beats re-deriving it.'
     }
     const lines: string[] = []
     const shown = promptEntries.slice(0, cap)
@@ -208,12 +208,12 @@ export function apply(ctx: Context, patchConfig: Config) {
       lines.push('- **' + e.name + '**' + wsTag + ' — ' + desc)
     }
     const more = promptEntries.length - shown.length
-    if (more > 0) lines.push('- …以及 ' + more + ' 个更多——用 skillclaw action=search 按关键词查找')
-    return head + '\n\n### Repo skills (' + promptEntries.length + ')\n' + lines.join('\n') + '\n\n- When the user task matches ANY skill listed above, you MUST call skillclaw action=load with its exact name BEFORE acting on the task — these skills are distilled from past sessions and hold proven know-how that beats re-deriving it. The list may be incomplete for large repos: for how-to/experience/套路-style questions also run skillclaw action=search with the task keywords.'
+    if (more > 0) lines.push('- …以及 ' + more + ' 个更多——用 loreskill action=search 按关键词查找')
+    return head + '\n\n### Repo skills (' + promptEntries.length + ')\n' + lines.join('\n') + '\n\n- When the user task matches ANY skill listed above, you MUST call loreskill action=load with its exact name BEFORE acting on the task — these skills are distilled from past sessions and hold proven know-how that beats re-deriving it. The list may be incomplete for large repos: for how-to/experience/套路-style questions also run loreskill action=search with the task keywords.'
   }
 
   const disposeSection = ctx.systemPrompt.section({
-    name: 'dsh-skillclaw',
+    name: 'dsh-loreskill',
     order: 560,
     text: sectionText,
   })
@@ -238,7 +238,7 @@ export function apply(ctx: Context, patchConfig: Config) {
     autoDistillMode: state.config.autoDistillMode,
     logFile: logFile(),
   })
-  console.info('[dsh-skillclaw] loaded（api: ' + (api.mounted ? 'mounted' : 'pending') + '）')
+  console.info('[dsh-loreskill] loaded（api: ' + (api.mounted ? 'mounted' : 'pending') + '）')
   return () => {
     if (autoTimer !== undefined) clearInterval(autoTimer)
     clearInterval(indexTimer)

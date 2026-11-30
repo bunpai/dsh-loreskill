@@ -165,18 +165,18 @@ export async function scopeSkill(repo: SkillRepo, name: string, scope: string, w
   baseURL: string
   model: string
   apiKeyEnv?: string
-  /** 直接给 key（SkillClaw config.yaml 的 api_key 就是这种） */
+  /** 直接给 key（LoreSkill config.yaml 的 api_key 就是这种） */
   apiKey?: string
   /** 'responses' 走 /responses 输入格式；其余走 /chat/completions */
   apiMode?: string
 }
 
 /**
- * readSkillclawLlmConfig —— distill 未显式配置时，回退读 SkillClaw 自己的
+ * readLoreskillLlmConfig —— distill 未显式配置时，回退读 LoreSkill 自己的
  * ~/.skillclaw/config.yaml 的 llm 段（api_base/model_id/api_key/api_mode），
- * 与 SkillClaw evolve 引擎共用同一个模型端点。YAML-lite 只取 llm: 块下简单键值。
+ * 与 LoreSkill evolve 引擎共用同一个模型端点。YAML-lite 只取 llm: 块下简单键值。
  */
-export async function readSkillclawLlmConfig(): Promise<DistillLlm | undefined> {
+export async function readLoreskillLlmConfig(): Promise<DistillLlm | undefined> {
   try {
     // CRLF 归一化：Windows 上该文件可能被编辑器/git autocrlf 写成 \r\n，\n 正则全死
     const text = (await readFile(expandHome('~/.skillclaw/config.yaml'), 'utf8')).replace(/\r\n/g, '\n')
@@ -197,7 +197,7 @@ export async function readSkillclawLlmConfig(): Promise<DistillLlm | undefined> 
 
 /**
  * callDistillModel —— 用 OpenAI 兼容端点把会话摘要成稿为 SKILL.md。
- * apiMode='responses' 时按 /responses 输入格式发（SkillClaw config 常见配置）；
+ * apiMode='responses' 时按 /responses 输入格式发（LoreSkill config 常见配置）；
  * 其余走 /chat/completions。返回模型原文（预期以 --- frontmatter 开头）。
  */
 /**
@@ -371,12 +371,12 @@ export async function distillAndSave(deps: {
 }
 
 
-const CLI_SCAFFOLD = "#!/usr/bin/env python3\n\"\"\"<NAME> —— 固化 CLI。由 dsh-skillclaw crystallize 生成。\n\n把 skill 里稳定、可重复的命令固化成子命令；模型只需\n  python3 scripts/cli.py <subcommand> [args]\n调用，不再复述长命令。\n\"\"\"\nimport argparse\nimport sys\n\n\ndef cmd_example(args: argparse.Namespace) -> int:\n    \"\"\"示例子命令：替换成你的固化操作。\"\"\"\n    print(\"example subcommand, arg =\", args.arg)\n    return 0\n\n\ndef main() -> int:\n    p = argparse.ArgumentParser(prog=\"<NAME>\")\n    sub = p.add_subparsers(dest=\"cmd\", required=True)\n\n    s = sub.add_parser(\"example\", help=\"示例子命令\")\n    s.add_argument(\"arg\", nargs=\"?\", default=\"\")\n    s.set_defaults(func=cmd_example)\n\n    args = p.parse_args()\n    return args.func(args)\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+const CLI_SCAFFOLD = "#!/usr/bin/env python3\n\"\"\"<NAME> —— 固化 CLI。由 dsh-loreskill crystallize 生成。\n\n把 skill 里稳定、可重复的命令固化成子命令；模型只需\n  python3 scripts/cli.py <subcommand> [args]\n调用，不再复述长命令。\n\"\"\"\nimport argparse\nimport sys\n\n\ndef cmd_example(args: argparse.Namespace) -> int:\n    \"\"\"示例子命令：替换成你的固化操作。\"\"\"\n    print(\"example subcommand, arg =\", args.arg)\n    return 0\n\n\ndef main() -> int:\n    p = argparse.ArgumentParser(prog=\"<NAME>\")\n    sub = p.add_subparsers(dest=\"cmd\", required=True)\n\n    s = sub.add_parser(\"example\", help=\"示例子命令\")\n    s.add_argument(\"arg\", nargs=\"?\", default=\"\")\n    s.set_defaults(func=cmd_example)\n\n    args = p.parse_args()\n    return args.func(args)\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
 
 export async function crystallize(repo: SkillRepo, name: string): Promise<{ ok: boolean; message: string; cliPath?: string }> {
   const entries = await repo.list()
   const entry = entries.find(e => e.name === name)
-  if (!entry) return { ok: false, message: '技能 ' + JSON.stringify(name) + ' 不在仓里。先 skillclaw save 沉淀。' }
+  if (!entry) return { ok: false, message: '技能 ' + JSON.stringify(name) + ' 不在仓里。先 loreskill save 沉淀。' }
   const scriptsDir = path.join(entry.dir, 'scripts')
   const cliPath = path.join(scriptsDir, 'cli.py')
   let existed = false

@@ -1,5 +1,5 @@
 /**
- * tool —— skillclaw 单一工具：search / list / load 等九个动作。
+ * tool —— loreskill 单一工具：search / list / load 等九个动作。
  *
  * 纪律照 dsh-mastermind tools.ts：一切异常回信封值不炸 turn；
  * render 只出文本；load 成功时遥测 inject_count+1。
@@ -22,9 +22,9 @@ import { realpathSync as realpathSyncFs } from 'node:fs'
 import { logEvent } from './log.js'
 import type { RecallTracker } from './recall.js'
 
-export const TOOL_NAME = 'skillclaw'
+export const TOOL_NAME = 'loreskill'
 
-export interface SkillclawValue {
+export interface LoreskillValue {
   ok: boolean
   action: string
   modeUsed?: string
@@ -42,8 +42,8 @@ export interface SkillclawValue {
   errorMessage?: string
 }
 
-function render(value: SkillclawValue): string {
-  if (!value.ok) return value.errorMessage ?? 'skillclaw failed.'
+function render(value: LoreskillValue): string {
+  if (!value.ok) return value.errorMessage ?? 'loreskill failed.'
   if (value.action === 'list' || value.action === 'search') {
     const rows = (value.results ?? []).map((r, i) => {
       const score = r.score !== undefined
@@ -52,16 +52,16 @@ function render(value: SkillclawValue): string {
       return (i + 1) + '. ' + r.name + ' — ' + r.description + score
     })
     const head = value.action === 'list'
-      ? 'SkillClaw 共享仓共 ' + String(value.totalSkills ?? 0) + ' 个技能：'
-      : 'SkillClaw search (' + (value.modeUsed ?? '') + ')，命中 ' + (value.results ?? []).length + ' 条：'
+      ? 'LoreSkill 共享仓共 ' + String(value.totalSkills ?? 0) + ' 个技能：'
+      : 'LoreSkill search (' + (value.modeUsed ?? '') + ')，命中 ' + (value.results ?? []).length + ' 条：'
     const warn = value.warning ? '\n\n⚠️ ' + value.warning : ''
-    return rows.length === 0 ? head + '\n(无)' + warn : head + '\n' + rows.join('\n') + warn + '\n\n用 skillclaw load <name> 加载正文。'
+    return rows.length === 0 ? head + '\n(无)' + warn : head + '\n' + rows.join('\n') + warn + '\n\n用 loreskill load <name> 加载正文。'
   }
   if (value.action === 'sessions') {
     const rows = (value.sessions ?? []).map((s, i) =>
       (i + 1) + '. ' + s.id + (s.createdAt ? '  ' + s.createdAt : '') + (s.cwd ? '  cwd=' + s.cwd : '') + (s.title ? '  "' + s.title + '"' : ''))
     const head = 'DSH 会话（' + String((value.sessions ?? []).length) + ' 条，新→旧）：'
-    return rows.length === 0 ? head + '\n(无)' : head + '\n' + rows.join('\n') + '\n\n用 skillclaw transcript <id前缀|last> 看内容。'
+    return rows.length === 0 ? head + '\n(无)' : head + '\n' + rows.join('\n') + '\n\n用 loreskill transcript <id前缀|last> 看内容。'
   }
   if (value.action === 'transcript') return '# transcript\n\n' + (value.text ?? '')
   if (value.action === 'save' || value.action === 'crystallize' || value.action === 'distill' || value.action === 'scope' || value.action === 'similars' || value.action === 'merge') return value.text ?? ''
@@ -122,9 +122,9 @@ async function commitAfter(repoDir: string, skillDir: string, message: string, c
 }
 
 /** 原 execute 主体：按 action 分派。异常由外层 execute 兜底。 */
-async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, onDistilled?: (sessionId: string, name?: string, size?: number) => void, agent?: unknown): Promise<SkillclawValue> {
+async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, onDistilled?: (sessionId: string, name?: string, size?: number) => void, agent?: unknown): Promise<LoreskillValue> {
   const config = getConfig()
-  if (!config.enabled) return { ok: false, action: String(args.action ?? ''), errorMessage: 'dsh-skillclaw 已被配置禁用。' }
+  if (!config.enabled) return { ok: false, action: String(args.action ?? ''), errorMessage: 'dsh-loreskill 已被配置禁用。' }
   const action = (args.action ?? '').toLowerCase()
   const entries = await repo.list()
   const repoNeeded = action === 'list' || action === 'search' || action === 'load' || action === 'save' || action === 'crystallize'
@@ -136,8 +136,8 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
       dirState = st.isDirectory() ? 'empty' : 'notdir'
     } catch { dirState = 'missing' }
     const msg = dirState === 'empty'
-      ? 'SkillClaw 共享仓目录存在但还没有任何技能：' + config.repoDir + '（用 distill/save 沉淀，或 skills pull 从远端同步）。'
-      : 'SkillClaw 共享仓路径不存在或不可读：' + config.repoDir + '（检查 repoDir 配置项）。'
+      ? 'LoreSkill 共享仓目录存在但还没有任何技能：' + config.repoDir + '（用 distill/save 沉淀，或 skills pull 从远端同步）。'
+      : 'LoreSkill 共享仓路径不存在或不可读：' + config.repoDir + '（检查 repoDir 配置项）。'
     return { ok: false, action, errorMessage: msg }
   }
   if (action === 'list') {
@@ -213,7 +213,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     let note = ''
     if (r.ok) {
       repo.invalidate()
-      if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: save ' + name, config)
+      if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'loreskill: save ' + name, config)
       // 体内沉淀协调：save 通常是 agent 沉淀当前会话——取 agent 头里的会话 id 标记；
       // 取不到（结构差异/子代理）就跳过，auto-distill 多扫一遍无害
       const sid = (agent as { session?: { header?: { id?: unknown } } } | undefined)?.session?.header?.id
@@ -230,7 +230,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     let note = ''
     if (r.ok) {
       repo.invalidate()
-      if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: scope ' + name + ' → ' + scope, config)
+      if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'loreskill: scope ' + name + ' → ' + scope, config)
     }
     const text = r.ok ? r.message + note : r.message
     return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
@@ -241,7 +241,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     if (!config.sessionsDir) return { ok: false, action, errorMessage: 'sessionsDir 为空：会话功能已禁用。' }
     const resolved = await resolveChat()
     if (resolved === undefined) {
-      return { ok: false, action, errorMessage: '沉淀模型未配置（设置 → SkillClaw 里选沉淀模型，或配 ~/.skillclaw/config.yaml 的 llm 段）；也可改用 transcript + save 由我手写 SKILL.md。' }
+      return { ok: false, action, errorMessage: '沉淀模型未配置（设置 → LoreSkill 里选沉淀模型，或配 ~/.skillclaw/config.yaml 的 llm 段）；也可改用 transcript + save 由我手写 SKILL.md。' }
     }
     const source = resolved.source
     const sel = (args.session ?? 'last').trim() || 'last'
@@ -267,7 +267,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
       let note = ''
       if (r.ok) {
         repo.invalidate()
-        if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: distill ' + outcome.finalName, config)
+        if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'loreskill: distill ' + outcome.finalName, config)
         // 体内沉淀协调：被蒸馏的会话标进 auto-distill processed，外部裁判不再重复判它
         onDistilled?.(sess.id, outcome.finalName, sess.bytes)
       }
@@ -290,7 +290,7 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     const absorbed = (args.absorb ?? '').trim()
     if (!survivor || !absorbed) return { ok: false, action, errorMessage: 'action=merge 需要 name（幸存者技能名）与 absorb（被吸收技能名）。' }
     const resolved = await resolveChat()
-    if (resolved === undefined) return { ok: false, action, errorMessage: '沉淀模型未配置——合并需要 LLM 融合两版正文（设置 → SkillClaw 选沉淀模型）。' }
+    if (resolved === undefined) return { ok: false, action, errorMessage: '沉淀模型未配置——合并需要 LLM 融合两版正文（设置 → LoreSkill 选沉淀模型）。' }
     const outcome = await mergeExistingSkills({ chat: resolved.chat, repo, repoDir: config.repoDir, config, survivor, absorbed })
     if (!outcome.ok) return { ok: false, action, errorMessage: outcome.message }
     return { ok: true, action, text: outcome.message, name: outcome.survivor ?? survivor }
@@ -303,17 +303,17 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     if (r.ok) {
       repo.invalidate()
       const ent = entries.find(e => e.name === name)
-      if (ent) note = await commitAfter(config.repoDir, ent.dir, 'skillclaw: crystallize ' + name, config)
+      if (ent) note = await commitAfter(config.repoDir, ent.dir, 'loreskill: crystallize ' + name, config)
     }
     return { ok: r.ok, action, text: r.message + note, ...(r.cliPath ? { cliPath: r.cliPath } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
   }
   return { ok: false, action, errorMessage: '未知 action "' + (args.action ?? '') + '"：用 list | search | load | sessions | transcript | save | distill | crystallize | scope。' }
 }
 
-export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, recallTracker?: RecallTracker, onDistilled?: (sessionId: string, name?: string, size?: number) => void) {
+export function createLoreskillTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, recallTracker?: RecallTracker, onDistilled?: (sessionId: string, name?: string, size?: number) => void) {
   return defineTool({
     name: TOOL_NAME,
-    description: 'SkillClaw shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "scope" with name+scope (relabel a skill global↔workspace), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (distill a conversation into a new draft skill), "distill" with name (+session/instruction; auto-draft SKILL.md via the configured distill model), "crystallize" with name (scaffold scripts/cli.py to solidify stable commands), "similars" (scan repo for duplicate/fragmented skill pairs), "merge" with name+absorb (merge fragmented skill absorb into survivor name; use when similars or user report fragments). Use before assuming a capability is missing; load only what the current task needs. When a conversation produced a non-trivial, reusable workflow, offer to distill it into a skill via action=distill (or save if no distill model is configured); trivial Q&A does not need distilling. Scope tagging: always pass cwd=<your current working directory> on list/search: workspace-scoped skills are hidden unless their bound path equals or contains your cwd — omitting cwd hides ALL workspace-scoped skills; when saving/distilling, decide scope by the rule "would this rule hold in a different project?" — pass scope=global (default when omitted) or scope=workspace plus workspace=<abs path> (cwd doubles as workspace when workspace is omitted). When the user corrects you or refines an existing practice, UPDATE the existing skill with overwrite=true instead of creating a duplicate — the old version is archived to versions/vN automatically.',
+    description: 'LoreSkill shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "scope" with name+scope (relabel a skill global↔workspace), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (distill a conversation into a new draft skill), "distill" with name (+session/instruction; auto-draft SKILL.md via the configured distill model), "crystallize" with name (scaffold scripts/cli.py to solidify stable commands), "similars" (scan repo for duplicate/fragmented skill pairs), "merge" with name+absorb (merge fragmented skill absorb into survivor name; use when similars or user report fragments). Use before assuming a capability is missing; load only what the current task needs. When a conversation produced a non-trivial, reusable workflow, offer to distill it into a skill via action=distill (or save if no distill model is configured); trivial Q&A does not need distilling. Scope tagging: always pass cwd=<your current working directory> on list/search: workspace-scoped skills are hidden unless their bound path equals or contains your cwd — omitting cwd hides ALL workspace-scoped skills; when saving/distilling, decide scope by the rule "would this rule hold in a different project?" — pass scope=global (default when omitted) or scope=workspace plus workspace=<abs path> (cwd doubles as workspace when workspace is omitted). When the user corrects you or refines an existing practice, UPDATE the existing skill with overwrite=true instead of creating a duplicate — the old version is archived to versions/vN automatically.',
     parameters: {
       action: { type: 'string', description: '"list" | "search" | "load" | "sessions" | "transcript" | "save" | "distill" | "crystallize" | "scope" | "similars" | "merge"', required: true },
       query: { type: 'string', description: 'Search query text (required for action=search).' },
@@ -361,21 +361,21 @@ export function createSkillclawTool(repo: SkillRepo, getConfig: () => Config, re
           },
         },
       },
-      render: (_args, value): ContentBlock[] => [{ type: 'text', text: render(value as unknown as SkillclawValue) }],
+      render: (_args, value): ContentBlock[] => [{ type: 'text', text: render(value as unknown as LoreskillValue) }],
     },
-    presentCall: (args) => ({ card: 'generic', title: '📚 SkillClaw ' + String((args as { action?: string }).action ?? '') }),
+    presentCall: (args) => ({ card: 'generic', title: '📚 LoreSkill ' + String((args as { action?: string }).action ?? '') }),
     presentResult: (_args, result) => ({
       card: 'generic',
-      title: result.isError ? '📚 SkillClaw 失败' : '📚 SkillClaw',
+      title: result.isError ? '📚 LoreSkill 失败' : '📚 LoreSkill',
       content: result.content,
     }),
-    async execute(args: Args, exec?: { agent?: unknown }): Promise<SkillclawValue> {
+    async execute(args: Args, exec?: { agent?: unknown }): Promise<LoreskillValue> {
       const t0 = Date.now()
-      let result: SkillclawValue
+      let result: LoreskillValue
       try {
         result = await executeAction(args, repo, getConfig, resolveChat, onDistilled, exec?.agent)
       } catch (e) {
-        result = { ok: false, action: String(args?.action ?? ''), errorMessage: 'skillclaw 内部异常：' + String(e) }
+        result = { ok: false, action: String(args?.action ?? ''), errorMessage: 'loreskill 内部异常：' + String(e) }
       }
       // 召回转化：load 命中召回指针注入过的技能 → 记转化（tracker.check 内部去重，一次注入只计一次）
       if (result.ok && result.action === 'load' && typeof result.name === 'string' && recallTracker !== undefined) {

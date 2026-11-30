@@ -8,13 +8,13 @@
  * 时机精确到第一个 step，不依赖模型自觉。
  *
  * 设计约束：
- * - 指针而非正文：只注「去 load 哪个技能」，正文仍走 skillclaw load——
+ * - 指针而非正文：只注「去 load 哪个技能」，正文仍走 loreskill load——
  *   保住 skill_stats.json inject_count 遥测回路，误报成本仅几十 token。
  * - 检索永远用 BM25（毫秒级、无网络）：pre-step 瀑布在 turn 关键路径上，
  *   embedding 的延迟与脆弱性不值得；泛化召回靠蒸馏 prompt 的能力词汇解决。
  * - 绝不 throw：瀑布里炸了会断 step——全部 try/catch 兜底返回原 decision。
  * - 防循环：跳过 source.kind 以 'plugin:' 开头的消息（含自己的召回通知）。
- * - 工具门控：agent 可见工具集里没有 skillclaw 时（restricted 子代理），
+ * - 工具门控：agent 可见工具集里没有 loreskill 时（restricted 子代理），
  *   召回指针是无法兑现的垃圾——跳过注入并记 recall.skip（每 agent 只记一次）。
  * - 转化追踪：注入时记 (agent, skill, ts)；load 命中时记 recall.convert——
  *   转化率 = convert / inject，是调 recallMinScore 阈值的依据。
@@ -107,11 +107,11 @@ function isPluginSourced(message: RecallUserMessage): boolean {
 function recallNotice(hits: { name: string; description: string; score: number }[]): RecallUserMessage {
   const lines = hits.map(h => '- **' + h.name + '** — ' + h.description.replace(/\s+/g, ' ').slice(0, 90))
   const names = hits.map(h => h.name).join(' ')
-  const text = '[SkillClaw 召回] 检测到可能相关的沉淀技能：\n' + lines.join('\n') +
-    '\n开始动手前先调用 skillclaw action=load 读取完整技能（name 逐个传入：' + names + '）。即使你能直接读到仓里的 SKILL.md 文件也请走 load——load 会计入使用统计，它是技能演化（排序/合并/淘汰）的唯一数据来源，直接读文件飞轮就断了。与本任务无关则忽略本条。'
+  const text = '[LoreSkill 召回] 检测到可能相关的沉淀技能：\n' + lines.join('\n') +
+    '\n开始动手前先调用 loreskill action=load 读取完整技能（name 逐个传入：' + names + '）。即使你能直接读到仓里的 SKILL.md 文件也请走 load——load 会计入使用统计，它是技能演化（排序/合并/淘汰）的唯一数据来源，直接读文件飞轮就断了。与本任务无关则忽略本条。'
   return createUserMessage({
     content: [{ type: 'text', text }],
-    source: { kind: 'plugin:dsh-skillclaw', form: 'notice', summary: '召回 ' + hits.length + ' 个技能' },
+    source: { kind: 'plugin:dsh-loreskill', form: 'notice', summary: '召回 ' + hits.length + ' 个技能' },
   })
 }
 
@@ -120,7 +120,7 @@ export interface RecallDeps {
   repo: SkillRepo
   /** 转化追踪（可选——缺省不追踪，单测/降级场景用）。 */
   tracker?: RecallTracker
-  /** agent 可见工具集里有没有 skillclaw（可选——缺省不过滤，保持旧行为）。 */
+  /** agent 可见工具集里有没有 loreskill（可选——缺省不过滤，保持旧行为）。 */
   hasTool?: (agent: unknown) => boolean
 }
 
@@ -145,7 +145,7 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
       const incoming = payload.messages ?? []
       if (incoming.length === 0) return decision
 
-      // 工具门控：skillclaw 不在该 agent 可见工具集里时指针无法兑现
+      // 工具门控：loreskill 不在该 agent 可见工具集里时指针无法兑现
       if (deps.hasTool !== undefined && !deps.hasTool(payload.agent)) {
         const key = payload.agent as unknown as object
         if (key !== null && typeof key === 'object' && !skipLogged.has(key)) {
@@ -212,16 +212,16 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
  * 与 recall 同约束：只数有真实用户消息的轮次（插件消息不算），工具门控，绝不 throw。
  */
 function distillReminderNotice(): RecallUserMessage {
-  const text = '[SkillClaw 沉淀提醒] 如果这段会话至今出现了可复用的做法、排障路径、或用户纠正点，现在就用 skillclaw action=distill 沉淀（session 传 last 即当前会话）。没有可沉淀的内容就忽略本条——不要为凑数硬写。沉淀过的会话 auto-distill 会自动跳过，不会重复处理。'
+  const text = '[LoreSkill 沉淀提醒] 如果这段会话至今出现了可复用的做法、排障路径、或用户纠正点，现在就用 loreskill action=distill 沉淀（session 传 last 即当前会话）。没有可沉淀的内容就忽略本条——不要为凑数硬写。沉淀过的会话 auto-distill 会自动跳过，不会重复处理。'
   return createUserMessage({
     content: [{ type: 'text', text }],
-    source: { kind: 'plugin:dsh-skillclaw', form: 'notice', summary: '沉淀反思提醒' },
+    source: { kind: 'plugin:dsh-loreskill', form: 'notice', summary: '沉淀反思提醒' },
   })
 }
 
 export interface DistillReminderDeps {
   getConfig: () => Config
-  /** agent 可见工具集里有没有 skillclaw（可选——缺省不过滤）。 */
+  /** agent 可见工具集里有没有 loreskill（可选——缺省不过滤）。 */
   hasTool?: (agent: unknown) => boolean
 }
 
@@ -251,7 +251,7 @@ export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): ()
       }
       if (!hasUserText) return decision
 
-      // 工具门控：没有 skillclaw 工具的 agent 提醒了也兑现不了
+      // 工具门控：没有 loreskill 工具的 agent 提醒了也兑现不了
       if (deps.hasTool !== undefined && !deps.hasTool(payload.agent)) return decision
 
       const agentKey = payload.agent as unknown as object

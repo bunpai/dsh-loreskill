@@ -1,9 +1,9 @@
 /**
- * config —— dsh-skillclaw 配置面与默认值。
+ * config —— dsh-loreskill 配置面与默认值。
  *
- * repoDir     DSH 专属技能仓（<name>/SKILL.md 一层布局；默认 $DSH_HOME/skillclaw/repo，
+ * repoDir     DSH 专属技能仓（<name>/SKILL.md 一层布局；默认 $DSH_HOME/loreskill/repo，
  *             与 hermes 时代的 ~/.skillclaw 共享仓物理隔离）
- * statsFile   插件自管的 skill_stats.json（默认 $DSH_HOME/skillclaw/ 下）——load 一次 inject_count+1，
+ * statsFile   插件自管的 skill_stats.json（默认 $DSH_HOME/loreskill/ 下）——load 一次 inject_count+1，
  *             使 push 质量门（push_min_injections/effectiveness）照常工作；空串=不记
  * retrieval   'bm25' 标准 BM25Okapi（默认；name×4 / desc×2 / body×1 tf 放大，
  *             CJK 单字+bigram 分词）
@@ -39,7 +39,7 @@ export interface Config {
   sessionsDir: string
   /** transcript 返回摘要上限字符数 */
   maxTranscriptChars: number
-  /** SkillClaw evolve_history.jsonl 路径（空=不读演化日志） */
+  /** LoreSkill evolve_history.jsonl 路径（空=不读演化日志） */
   evolveLog: string
   /** 沉淀成稿 provider（DSH 模型目录 provider id；空=回退 ~/.skillclaw/config.yaml 的 llm 段） */
   distillProvider: string
@@ -72,8 +72,8 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = {
   enabled: true,
-  repoDir: join(DSH_HOME, 'skillclaw', 'repo'),
-  statsFile: join(DSH_HOME, 'skillclaw', 'skill_stats.json'),
+  repoDir: join(DSH_HOME, 'loreskill', 'repo'),
+  statsFile: join(DSH_HOME, 'loreskill', 'skill_stats.json'),
   topK: 5,
   maxBodyChars: 12000,
   includeBodyInSearch: true,

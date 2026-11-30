@@ -194,7 +194,7 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
             deps.repo.invalidate()
             if (config.gitCommit && r.path) {
               const dir = path.dirname(r.path)
-              const note = await gitAutoCommit(dir, 'skillclaw: auto-distill ' + outcome.finalName, [dir])
+              const note = await gitAutoCommit(dir, 'loreskill: auto-distill ' + outcome.finalName, [dir])
               if (!/^已提交/.test(note)) logEvent('debug', 'git.skip', { reason: note.slice(0, 120) })
             }
             const mergeDetail = outcome.merged !== undefined ? '碎片并入「' + outcome.merged.into + '」（' + outcome.merged.method + ' ' + outcome.merged.similarity.toFixed(2) + '）；' : ''
@@ -273,7 +273,7 @@ export async function candidateOp(deps: AutoDeps, op: 'approve' | 'dismiss', ses
   if (outcome.merged !== undefined) logEvent('info', 'dedupe.merged', { into: outcome.merged.into, similarity: outcome.merged.similarity, method: outcome.merged.method, source: 'approve', sessionId: cand.sessionId.slice(0, 24) })
   if (config.gitCommit && r.path) {
     const dir = path.dirname(r.path)
-    await gitAutoCommit(dir, 'skillclaw: approve ' + outcome.finalName, [dir])
+    await gitAutoCommit(dir, 'loreskill: approve ' + outcome.finalName, [dir])
   }
   state.candidates.splice(idx, 1)
   state.processed[cand.sessionId] = { at: now, sessionId: cand.sessionId, verdict: 'saved', name: outcome.finalName, detail: outcome.merged !== undefined ? '候选采纳，碎片并入「' + outcome.merged.into + '」' : '候选采纳' }
@@ -308,7 +308,7 @@ export async function submitSession(deps: AutoDeps, sessionSel: string, nameOpt?
   deps.repo.invalidate()
   if (config.gitCommit && r.path) {
     const dir = path.dirname(r.path)
-    await gitAutoCommit(dir, 'skillclaw: submit ' + outcome.finalName, [dir])
+    await gitAutoCommit(dir, 'loreskill: submit ' + outcome.finalName, [dir])
   }
   const state = await loadAutoState(deps.stateFile)
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ')

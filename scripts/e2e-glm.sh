@@ -8,4 +8,4 @@ s = open(p).read()
 s = s.replace('model: deepseek-v4-1-flash', 'model: glm-5-3-flash')
 open(p, 'w').write(s)
 PY
-dsh headless --json '用 skillclaw 工具 search 一下 "a股 行情"，把前两名和 score 报给我，不要 load。' 2>&1 | grep -v UNDICI | tail -30
+dsh headless --json '用 loreskill 工具 search 一下 "a股 行情"，把前两名和 score 报给我，不要 load。' 2>&1 | grep -v UNDICI | tail -30

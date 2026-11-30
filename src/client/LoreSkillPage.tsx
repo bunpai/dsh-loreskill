@@ -1,14 +1,14 @@
 /**
- * SkillClawPage —— 全局面板页（main keyed 槽位）。
+ * LoreSkillPage —— 全局面板页（main keyed 槽位）。
  *
- * 设计语言对齐 dsh-context（lc-* 词汇）+ SkillClaw dashboard：
+ * 设计语言对齐 dsh-context（lc-* 词汇）+ LoreSkill dashboard：
  *   - hero 头卡：kicker 小帽字 + 标题 + 副信息 + 右侧 stat 网格，底部 2px
  *     渐变 accent 线（violet→cyan）
  *   - 技能条目从表格改成卡片行：mono 名 + 2 行截断描述 + 资源 chip + 右侧
  *     tabular-nums 加载数；hover 抬升 + accent 描边
  *   - 点行展开 subpanel（浅色内嵌面板）渲 SKILL.md 摘要
  *   - 全部走 --dsw-alias-* 变量，明暗主题自适应；CSS 变量命名 --skc-*
- *   数据通道：host 半 /api/dsh-skillclaw（?view=list|load）。
+ *   数据通道：host 半 /api/dsh-loreskill（?view=list|load）。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -123,7 +123,7 @@ function timeAgo(at: number): string {
   return new Date(at).toLocaleDateString()
 }
 
-export function SkillClawPage() {
+export function LoreSkillPage() {
   const [tab, setTab] = useState<Tab>('repo')
   const [log, setLog] = useState<LogPayload>()
   const [logError, setLogError] = useState<string>()
@@ -136,7 +136,7 @@ export function SkillClawPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const r = await fetch('/api/dsh-skillclaw?view=list')
+      const r = await fetch('/api/dsh-loreskill?view=list')
       if (!r.ok) throw new Error('HTTP ' + r.status)
       setPayload(await r.json() as ListPayload); setError(undefined)
     } catch (e) { setError(String(e)) }
@@ -145,13 +145,13 @@ export function SkillClawPage() {
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => {
     const onSaved = () => { void refresh(); setLog(undefined) }
-    window.addEventListener('dsh-skillclaw:config-saved', onSaved)
-    return () => window.removeEventListener('dsh-skillclaw:config-saved', onSaved)
+    window.addEventListener('dsh-loreskill:config-saved', onSaved)
+    return () => window.removeEventListener('dsh-loreskill:config-saved', onSaved)
   }, [refresh])
 
   const refreshLog = useCallback(async () => {
     try {
-      const r = await fetch('/api/dsh-skillclaw?view=log')
+      const r = await fetch('/api/dsh-loreskill?view=log')
       if (!r.ok) throw new Error('HTTP ' + r.status)
       setLog(await r.json() as LogPayload); setLogError(undefined)
     } catch (e) { setLogError(String(e)) }
@@ -165,7 +165,7 @@ export function SkillClawPage() {
     if (detail[name] === undefined) {
       setDetail(d => ({ ...d, [name]: 'loading' }))
       try {
-        const r = await fetch('/api/dsh-skillclaw?view=load&name=' + encodeURIComponent(name))
+        const r = await fetch('/api/dsh-loreskill?view=load&name=' + encodeURIComponent(name))
         if (!r.ok) throw new Error('HTTP ' + r.status)
         const p = await r.json() as LoadPayload
         setDetail(d => ({ ...d, [name]: p }))
@@ -195,7 +195,7 @@ export function SkillClawPage() {
   return <div className='skc-root'><style>{CSS}</style>
     <header className='skc-hero'>
       <div>
-        <div className='skc-kicker'>{'SKILLCLAW · 共享技能仓'}</div>
+        <div className='skc-kicker'>{'LORESKILL · 共享技能仓'}</div>
         <div className='skc-title-row'>
           <h2>{'技能全景'}</h2>
           <span className='skc-beacon' aria-hidden='true'><i /><i /><i /></span>
@@ -277,7 +277,7 @@ function LogView({ log, onAct }: { log: LogPayload; onAct?: () => void }) {
     if (busy !== undefined) return
     setBusy(key)
     try {
-      const r = await fetch('/api/dsh-skillclaw', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ auto }) })
+      const r = await fetch('/api/dsh-loreskill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ auto }) })
       const b = await r.json() as { message?: string }
       if (b.message !== undefined) window.alert(b.message)
     } catch (e) { window.alert(String(e)) }

@@ -1,5 +1,5 @@
 # 插件挂载补丁：id 是 loader 行标识，name 必须与 npm 包名一致。
 # config 层可在 ~/.dsh/cordis.patch.yml 用同 id 覆写（repoDir / retrieval 等）。
 - insert:
-    - id: dsh-skillclaw
-      name: dsh-skillclaw
+    - id: dsh-loreskill
+      name: dsh-loreskill

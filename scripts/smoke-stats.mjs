@@ -1,7 +1,7 @@
 import { recordInjection } from '../lib/stats.js'
 import { writeFile, readFile, rm } from 'node:fs/promises'
 
-const tmp = '/tmp/dsh-skillclaw-stats-test.json'
+const tmp = '/tmp/dsh-loreskill-stats-test.json'
 await writeFile(tmp, JSON.stringify({ "skillhub": { inject_count: 3, positive_count: 1, negative_count: 0, neutral_count: 0, last_injected_at: "2026-01-01T00:00:00", effectiveness: 1 } }))
 const fake = { name: 'skillhub' }
 await recordInjection(tmp, fake)

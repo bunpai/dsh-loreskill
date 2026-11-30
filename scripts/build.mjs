@@ -1,4 +1,4 @@
-// build —— dsh-skillclaw 本地构建（无打包器、无 Bun 依赖）。
+// build —— dsh-loreskill 本地构建（无打包器、无 Bun 依赖）。
 // 产出（对齐 package.json exports "types/default" 与 main）：
 //   lib/**/*.js + **/*.d.ts —— host 半：逐文件 TypeScript 转译（ESNext，
 //     import 保留 .js 相对引用，NodeNext 形状），@deepseek-ai/* 由宿主
@@ -23,7 +23,7 @@ function loadDep(name) {
   }
   try { return require(name) } catch {}
   try { return require(path.resolve(process.cwd(), 'node_modules', name)) } catch {}
-  throw new Error('[dsh-skillclaw] ' + name + ' 不可用：在插件目录跑 npm install（devDependencies 里有 typescript），或设 ' + envKey + ' 指向其安装位置')
+  throw new Error('[dsh-loreskill] ' + name + ' 不可用：在插件目录跑 npm install（devDependencies 里有 typescript），或设 ' + envKey + ' 指向其安装位置')
 }
 
 const ts = loadDep('typescript')
@@ -86,7 +86,7 @@ const moduleTable = clientModules.map(m =>
 ).join('\n')
 const clientShell = [
   'window.__ModuleLoader__.load({',
-  '  id: "dsh-skillclaw",',
+  '  id: "dsh-loreskill",',
   '  factory: (hostRequire) => {',
   '    const __modules = {',
   moduleTable,
@@ -98,7 +98,7 @@ const clientShell = [
   '        if (__modules[spec] === undefined) {',
   "          for (const ext of ['.ts', '.tsx']) if (__modules[spec + ext] !== undefined) { key = spec + ext; break }",
   "        }",
-  "        if (__modules[key] === undefined) throw new Error('dsh-skillclaw client: unknown module ' + spec);",
+  "        if (__modules[key] === undefined) throw new Error('dsh-loreskill client: unknown module ' + spec);",
   '        if (__cache[key] === undefined) {',
   '          const m = { exports: {} };',
   '          __modules[key](__req, m, m.exports);',
@@ -118,4 +118,4 @@ await writeFile(path.join(LIB, 'client', 'index.js'), clientShell, 'utf8')
 await writeFile(path.join(LIB, 'client', 'index.d.ts'),
   'export declare const name: string\nexport declare const inject: string[]\nexport declare function apply(ctx: unknown): void\n', 'utf8')
 
-console.log('[dsh-skillclaw] build: ' + jsCount + ' host js, ' + dtsCount + ' d.ts, client=' + clientModules.length + ' modules → lib/')
+console.log('[dsh-loreskill] build: ' + jsCount + ' host js, ' + dtsCount + ' d.ts, client=' + clientModules.length + ' modules → lib/')

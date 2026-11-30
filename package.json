@@ -1,12 +1,12 @@
 {
-  "name": "dsh-skillclaw",
+  "name": "dsh-loreskill",
   "version": "0.1.0-beta.19",
-  "description": "DSH plugin: progressive disclosure of a SkillClaw shared skill repo via a single search/list/load tool, with usage telemetry back into skill_stats.json.",
+  "description": "DSH plugin: progressive disclosure of a LoreSkill shared skill repo via a single search/list/load tool, with usage telemetry back into skill_stats.json.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bunpai/dsh-skillclaw.git"
+    "url": "https://github.com/bunpai/dsh-loreskill.git"
   },
   "scripts": {
     "build": "node scripts/build.mjs"
@@ -62,7 +62,7 @@
     "dsh",
     "deepseek-harness",
     "dsh-plugin",
-    "skillclaw",
+    "loreskill",
     "skills"
   ]
 }

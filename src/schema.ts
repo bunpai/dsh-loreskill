@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG } from './config.js'
 
 export const ConfigSchema = Schema.object({
   enabled: Schema.boolean().default(DEFAULT_CONFIG.enabled).description('总开关'),
-  repoDir: Schema.string().default(DEFAULT_CONFIG.repoDir).description('SkillClaw 共享仓 skills 目录'),
+  repoDir: Schema.string().default(DEFAULT_CONFIG.repoDir).description('LoreSkill 共享仓 skills 目录'),
   statsFile: Schema.string().default(DEFAULT_CONFIG.statsFile).description('skill_stats.json 路径（空=不记遥测）'),
   topK: Schema.number().default(DEFAULT_CONFIG.topK).description('search 默认返回条数'),
   maxBodyChars: Schema.number().default(DEFAULT_CONFIG.maxBodyChars).description('load 返回正文截断长度'),
@@ -20,7 +20,7 @@ export const ConfigSchema = Schema.object({
   rescanIntervalMs: Schema.number().default(DEFAULT_CONFIG.rescanIntervalMs).description('技能索引重扫间隔毫秒'),
   sessionsDir: Schema.string().default(DEFAULT_CONFIG.sessionsDir).description('DSH 会话日志根目录（空=禁用 sessions/transcript）'),
   maxTranscriptChars: Schema.number().default(DEFAULT_CONFIG.maxTranscriptChars).description('transcript 摘要上限字符数'),
-  evolveLog: Schema.string().default(DEFAULT_CONFIG.evolveLog).description('SkillClaw evolve_history.jsonl 路径（空=面板不展示演化日志）'),
+  evolveLog: Schema.string().default(DEFAULT_CONFIG.evolveLog).description('LoreSkill evolve_history.jsonl 路径（空=面板不展示演化日志）'),
   distillProvider: Schema.string().default(DEFAULT_CONFIG.distillProvider).description('沉淀成稿 provider（DSH 模型目录 id；空=回退 ~/.skillclaw/config.yaml llm 段）'),
   distillModel: Schema.string().default(DEFAULT_CONFIG.distillModel).description('沉淀成稿模型（DSH 模型目录 id；空=同上回退）'),
   autoDistillIntervalMs: Schema.number().default(DEFAULT_CONFIG.autoDistillIntervalMs).description('自动沉淀扫描间隔毫秒（0=关闭，最小60000）'),

@@ -8,7 +8,7 @@
  *   乘覆盖率系数；仅在 retrieval=keyword 时使用。
  * embedding：先算 BM25 排名作召回，再与 omlx/OpenAI 兼容端点向量的
  *   cosine 排名做 RRF(k=60) 融合；向量按 (model + 文本sha256 + mtime)
- *   缓存在 <repoDir>/.dsh-skillclaw-emb.json；调用失败回落 bm25 并在
+ *   缓存在 <repoDir>/.dsh-loreskill-emb.json；调用失败回落 bm25 并在
  *   warning 里说明——绝不阻断工具。
  */
 
@@ -27,7 +27,7 @@ export interface ScoredSkill {
   path: string
 }
 
-const EMB_CACHE_FILE = '.dsh-skillclaw-emb.json'
+const EMB_CACHE_FILE = '.dsh-loreskill-emb.json'
 const BM25_K1 = 1.5
 const BM25_B = 0.75
 const RRF_K = 60

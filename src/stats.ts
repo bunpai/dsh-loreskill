@@ -1,7 +1,7 @@
 /**
  * stats —— 遥测回写 skill_stats.json。
  *
- * 对齐 SkillClaw 代理写入的 schema：
+ * 对齐 LoreSkill 代理写入的 schema：
  *   { "<skill>": { inject_count, positive_count, negative_count,
  *     neutral_count, last_injected_at, effectiveness } }
  * load 一次 inject_count+1 并刷 last_injected_at——push 质量门

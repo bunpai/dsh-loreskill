@@ -6,7 +6,7 @@ for f in .credentials.yaml settings.yaml; do
 done
 cat > $DSH_HOME/cordis.patch.yml <<'EOF'
 # 测试环境：statsFile 指向 /tmp，不写真实 skill_stats.json
-- id: dsh-skillclaw
+- id: dsh-loreskill
   config:
     statsFile: /tmp/dsh-e2e-dsh/skill_stats.json
 EOF

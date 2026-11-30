@@ -1,7 +1,7 @@
 # dshx 插件描述文件
-id: dsh-skillclaw
+id: dsh-loreskill
 entry: src/index.ts
-marker: "[dsh-skillclaw] loaded"
+marker: "[dsh-loreskill] loaded"
 kind: plugin
 hotReload:
   artifacts:
