@@ -206,8 +206,9 @@ export async function readSkillclawLlmConfig(): Promise<DistillLlm | undefined> 
  */
 let credRefsCache: { file: string; mtimeMs: number; refs: Record<string, string> } | undefined
 
-/** API key 解析：apiKey 直给 → 进程环境变量 → DSH .credentials.yaml 的 refs 段。 */
-async function resolveApiKey(llm: DistillLlm): Promise<string | undefined> {
+/** API key 解析：apiKey 直给 → 进程环境变量 → DSH .credentials.yaml 的 refs 段。
+ *  导出供 embedding 路径复用（beta.19 修复：embedding 曾只读 env，Electron 环境永远 401）。 */
+export async function resolveApiKey(llm: { apiKey?: string; apiKeyEnv?: string }): Promise<string | undefined> {
   if (llm.apiKey !== undefined && llm.apiKey !== '') return llm.apiKey
   const envName = llm.apiKeyEnv ?? ''
   if (envName !== '') {

@@ -109,6 +109,10 @@ glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不�
 - API：`GET ?view=candidates`；`POST {auto:{op:'approve'|'dismiss'|'tick'|'submit', sessionId?, name?}}`（tick 为手动触发一次扫描）。
 - API key 解析链：`apiKey` 直给 → 进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段（宿主 provider 存的 key 也能复用）。
 
+### embedding key 解析（beta.19 修复）
+
+embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyEnv` 命名的进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段。**Electron/桌面宿主进程通常没有那些环境变量——必须把 key 写进 credentials refs**（如 `OMLX_API_KEY`），否则每个 embedding 请求 401 并静默回落 bm25。回落现在会落 `search.embedding_failed` 日志（此前只在工具返回的 warning 字段里，日志完全无痕）。注意：主动召回（pre-step 注入）按设计**永远用 BM25**（毫秒级、无网络、不在关键路径上加 embedding 延迟）——embedding 只影响 `search` 动作与碎片去重。
+
 ### 体内沉淀反思提醒（beta.18 起）
 
 每 N 个用户轮次（`distillReminderTurns`，默认 10，0=关闭）向 agent 注一条几十 token 的反思提示：「这段会话至今有没有值得沉淀的」。这是 hermes 式反思触发器，与 auto-distill 外部裁判互补——agent 体内亲历会话，对什么值得沉淀的判断质量天然高一层；外部裁判是事后重建 transcript。文案明写「没有可沉淀的就忽略，不要为凑数硬写」。
