@@ -46,6 +46,20 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 **作用域标签**：frontmatter `scope: global|workspace` + `workspace: <abs path>` + `originWorkspace`。`list`/`search` 传 `cwd` 时，绑定其他工作区的技能不可见（`load` 显式点名不受限）。沉淀时的判定规则：这条规则换个项目还成立吗——成立 → global（默认），不成立 → workspace。
 
 - **过滤语义（fail-closed）**：list/search 不传 cwd 时**所有** workspace 技能都隐藏；传入 cwd 后仅绑定路径等于或是其祖先目录的可见（realpath 归一化，容忍尾部不存在段）。load 不受限——显式点名永远可达。
+
+### 存量碎片合并（beta.15 起）
+
+distill 时的碎片合并只管沉淀当下；历史存量（同一任务家族被实例化出一串变体）用两个工具动作处理：
+
+- `similars`：扫描仓内相似技能对（embedding 模式 cosine / 其他模式 jaccard ≥ 0.5 兜底），只报告不动手
+- `merge`：`name`（幸存者）+ `absorb`（被吸收者）——LLM 融合两版正文写入幸存者（versions/vN 归档），被吸收者移入 `<repoDir>/.merged-archive/` 物理可恢复
+
+合并是不可逆操作，插件不自动执行——先 `similars` 看清单，由人或 agent 逐对决定。
+
+### 自动沉淀错误重试（beta.15 起）
+
+glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不再试）——现在瞬时故障自动重试一次（间隔 3s），再败才标记 error；错误消息带终局原因细节。
+
 ## 配置
 
 `cordis.patch.yml` 同 id 覆写（见"已知坑"）：

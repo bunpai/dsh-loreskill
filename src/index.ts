@@ -50,7 +50,15 @@ async function chatViaDshLlm(llm: LlmLike, provider: string, model: string, sys:
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
     else if (chunk.type === 'finish') {
       const kind = chunk.reason?.kind ?? 'stop'
-      if (kind === 'aborted' || kind === 'error') throw new Error('沉淀模型流式异常终局（' + kind + '）')
+      if (kind === 'aborted' || kind === 'error') {
+        // 终局原因细化：failure 对象截断序列化——glm 系偶发流式错误排障要看细节（m05124 Windows 日志分析）
+        let detail = ''
+        try {
+          const f = chunk.reason?.failure
+          if (f !== undefined) detail = '：' + JSON.stringify(f).slice(0, 200)
+        } catch { /* 序列化失败就算了 */ }
+        throw new Error('沉淀模型流式异常终局（' + kind + '）' + detail)
+      }
     }
   }
   if (text.trim() === '') throw new Error('沉淀模型返回空内容')
