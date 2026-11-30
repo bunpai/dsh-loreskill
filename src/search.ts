@@ -60,6 +60,13 @@ function toFreqMap(tokens: string[]): Map<string, number> {
   return m
 }
 
+/** CJK 单字是噪声主力（一个字不携带语义），bigram/英文词才有意义——单字贡献压到 1/4。
+ *  校准依据：chitchat '你觉得这个怎么样' 5.0 分几乎全是单字贡献；真任务靠 bigram 命中。 */
+function termWeight(t: string): number {
+  if (t.length === 1 && /[\u4e00-\u9fff]/.test(t)) return 0.25
+  return 1
+}
+
 // ── BM25 ─────────────────────────────────────────────
 
 interface Bm25Doc { tf: Map<string, number>; dl: number }
@@ -98,7 +105,7 @@ export function rankBm25(entries: SkillEntry[], query: string, config: Config): 
       if (!tf) continue
       const n = df.get(t) ?? 0
       const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5))
-      score += idf * (tf * (BM25_K1 + 1)) / (tf + lenNorm)
+      score += termWeight(t) * idf * (tf * (BM25_K1 + 1)) / (tf + lenNorm)
     }
     // 完整 query 命中 name 仍是强信号
     if (ql.length >= 3 && e.name.toLowerCase().includes(ql)) score += 10
