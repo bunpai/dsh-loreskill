@@ -55,6 +55,15 @@ function clip(v: unknown, n: number): unknown {
   return typeof v === 'string' && v.length > n ? v.slice(0, n) + '…(' + v.length + 'ch)' : v
 }
 
+/** 实例标记：'direct'=裸 import（测试/脚本）；插件 apply() 后改为 'plugin@<version>'。
+ *  面板聚合只认 plugin@* ——测试进程无 DSH_HOME 时会写进 live 同一文件，
+ *  没有这层标记就会把测试夹具的 inject/skip 算进真实漏斗（beta.13 前的污染事故）。 */
+let logSource = 'direct'
+
+export function markPluginInstance(version: string): void {
+  logSource = 'plugin@' + version
+}
+
 /** 写一条日志。fields 值会被截断（字符串 300 字符）。任何失败静默。 */
 export function logEvent(level: 'info' | 'warn' | 'error' | 'debug', event: string, fields?: Record<string, unknown>): void {
   try {
@@ -68,7 +77,7 @@ export function logEvent(level: 'info' | 'warn' | 'error' | 'debug', event: stri
         try { renameSync(file, file + '.1') } catch { /* 轮转失败就继续追加 */ }
       }
     } catch { /* 文件不存在 → 正常路径 */ }
-    const entry: Record<string, unknown> = { ts: new Date().toISOString(), level, event }
+    const entry: Record<string, unknown> = { ts: new Date().toISOString(), level, event, src: logSource }
     if (fields !== undefined) for (const [k, v] of Object.entries(fields)) entry[k] = clip(v, 300)
     appendFileSync(file, JSON.stringify(entry) + '\n', 'utf8')
   } catch { /* 日志永远不炸主流程 */ }

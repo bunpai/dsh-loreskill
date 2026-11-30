@@ -198,6 +198,8 @@ dsh plugin --profile <profile> install
 日志与诊断
 
 插件运行日志写在 **`<DSH_HOME|~/.dsh>/logs/skillclaw/skillclaw.jsonl`**（JSONL，
+
+每条日志带 `src` 实例标记：`plugin@<version>` 为真实插件实例，`direct` 为裸 import 的测试/脚本。面板漏斗只聚合 `plugin@*`，测试进程即使误写进同一日志文件也不会污染转化率统计（beta.14 起）。
 超 512 KiB 轮转成 `.1` 只留一代）。记的是元数据——插件加载横幅（版本/平台/生效
 配置/关键路径）、每次工具调用的动作/成败/耗时、自动沉淀 tick 摘要、候选与提交操作、
 API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
