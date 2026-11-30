@@ -188,6 +188,22 @@ embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyE
 `src/client/`，构建时转 CJS 装进 `window.__ModuleLoader__` 壳（照
 dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
 
+## 从 dsh-skillclaw 迁移（beta.20 起改名 loreskill）
+
+beta.20 起插件更名 **dsh-loreskill**（工具名 `loreskill`，仓 github.com/bunpai/dsh-loreskill）。旧 URL 由 GitHub 重定向，已装实例不炸，但建议换名安装。
+
+**升级步骤**：
+
+1. 退出 DSH。
+2. 把数据目录改名（保住 stats/auto-distill 记忆/日志连续性）：
+   - macOS/Linux: `mv ~/.dsh/skillclaw ~/.dsh/loreskill`
+   - Windows: 把 `%USERPROFILE%\\.dsh\\skillclaw` 重命名为 `loreskill`
+3. 更新安装：`dsh plugin --profile <profile> add "github:bunpai/dsh-loreskill#v0.1.0-beta.20"`（link: 安装直接重启即可）。
+4. 技能仓内容：仓内技能若引用了 `skillclaw` 工具名，批量替换为 `loreskill`（`sed -i '' 's/skillclaw/loreskill/g' */SKILL.md`）。
+5. 重启后验证：设置页应显示 LoreSkill；日志在 `~/.dsh/loreskill/logs/loreskill.jsonl`。
+
+注意：`settings.json` 里的用户层键无需改动（键名没变）；若你 pin 了 `repoDir` 到 `~/.skillclaw/...`（共享仓），该路径不受改名影响。
+
 ## 安装
 
 ### 从 GitHub 安装（推荐，跨机器）
