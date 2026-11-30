@@ -51,6 +51,8 @@ export interface Config {
   autoDistillMode: 'candidate' | 'auto'
   /** 每 tick 最多扫描多少个最近会话 */
   autoDistillMaxSessions: number
+  /** 体内沉淀反思提醒：每 N 个用户轮次提醒一次（0=关闭）。 */
+  distillReminderTurns: number
   /** 沉淀/更新/scope 变更后自动本地 git commit（向上 ≤3 层内有仓才生效；只 commit 不 push） */
   gitCommit: boolean
   /** system prompt 索引最多列多少个技能（0=不注入索引）。索引是召回的关键：
@@ -88,6 +90,7 @@ export const DEFAULT_CONFIG: Config = {
   autoDistillIntervalMs: 0,
   autoDistillMode: 'candidate',
   autoDistillMaxSessions: 5,
+  distillReminderTurns: 10,
   gitCommit: true,
   promptIndexMaxSkills: 15,
   recallInject: true,

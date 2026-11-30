@@ -109,6 +109,12 @@ glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不�
 - API：`GET ?view=candidates`；`POST {auto:{op:'approve'|'dismiss'|'tick'|'submit', sessionId?, name?}}`（tick 为手动触发一次扫描）。
 - API key 解析链：`apiKey` 直给 → 进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段（宿主 provider 存的 key 也能复用）。
 
+### 体内沉淀反思提醒（beta.18 起）
+
+每 N 个用户轮次（`distillReminderTurns`，默认 10，0=关闭）向 agent 注一条几十 token 的反思提示：「这段会话至今有没有值得沉淀的」。这是 hermes 式反思触发器，与 auto-distill 外部裁判互补——agent 体内亲历会话，对什么值得沉淀的判断质量天然高一层；外部裁判是事后重建 transcript。文案明写「没有可沉淀的就忽略，不要为凑数硬写」。
+
+**协调机制**：会话内 agent 用 `distill`/`save` 沉淀成功后，该会话自动写入 auto-distill 的 processed（`verdict=saved`，detail=会话内沉淀），外部管道不再重复判定。沉淀后继续增长 ≥4KB 的新内容仍可能被重判——这是刻意设计（新内容可能有新知识），重复靠 dedupe/exists 防线兜底。
+
 ### 沉淀模型回退链
 
 `action=distill` 的模型来源按序：

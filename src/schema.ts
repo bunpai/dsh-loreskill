@@ -26,6 +26,7 @@ export const ConfigSchema = Schema.object({
   autoDistillIntervalMs: Schema.number().default(DEFAULT_CONFIG.autoDistillIntervalMs).description('自动沉淀扫描间隔毫秒（0=关闭，最小60000）'),
   autoDistillMode: Schema.union(['candidate', 'auto']).default(DEFAULT_CONFIG.autoDistillMode).description('candidate=候选人工采纳(默认) | auto=直接入仓'),
   autoDistillMaxSessions: Schema.number().default(DEFAULT_CONFIG.autoDistillMaxSessions).description('每 tick 最多扫描最近会话数'),
+  distillReminderTurns: Schema.number().default(DEFAULT_CONFIG.distillReminderTurns).description('体内沉淀反思提醒间隔轮次（0=关闭）'),
   gitCommit: Schema.boolean().default(DEFAULT_CONFIG.gitCommit).description('沉淀后自动本地 git commit（只 commit 不 push）'),
   promptIndexMaxSkills: Schema.number().default(DEFAULT_CONFIG.promptIndexMaxSkills).description('system prompt 索引最多列几个技能（0=关闭索引）'),
   recallInject: Schema.boolean().default(DEFAULT_CONFIG.recallInject).description('主动召回：用户消息进 step 前自动检索命中技能并注入指针'),

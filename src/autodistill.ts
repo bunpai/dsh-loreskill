@@ -58,6 +58,33 @@ function pushEvent(state: AutoState, ev: AutoEvent): void {
   if (state.events.length > 80) state.events.length = 80
 }
 
+/**
+ * markSessionDistilled —— 体内沉淀协调（beta.18）：会话内 agent 自己用 distill/save
+ * 沉淀过后，把该会话写进 processed，auto-distill 就不再重复判它。
+ * verdict 用 'saved'（技能确实落仓了），detail 标注来源便于时间线区分。
+ * size 尽量带当时的字节数做 re-judge 增长基线——沉淀之后继续增长的「新内容」
+ * 仍可能被重判，这是刻意保留的正确行为（dedupe/exists 防重复）；size 未知传 0。
+ * 绝不 throw——标记失败只是 auto-distill 多扫一遍，不值得炸工具调用。
+ */
+export async function markSessionDistilled(stateFile: string, sessionId: string, opts?: { name?: string; size?: number }): Promise<void> {
+  try {
+    if (!sessionId) return
+    const state = await loadAutoState(stateFile)
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+    const entry: AutoEvent = {
+      at: now, sessionId, ts: Date.now(), size: opts?.size ?? 0,
+      verdict: 'saved', detail: '会话内沉淀（agent 主动）',
+      ...(opts?.name ? { name: opts.name } : {}),
+    }
+    state.processed[sessionId] = entry
+    pushEvent(state, { at: now, sessionId, verdict: 'saved', ...(opts?.name ? { name: opts.name } : {}), detail: '会话内沉淀（agent 主动）' })
+    await saveAutoState(stateFile, state)
+    logEvent('info', 'auto.mark-distilled', { sessionId: sessionId.slice(0, 24), ...(opts?.name ? { name: opts.name } : {}) })
+  } catch (e) {
+    logEvent('warn', 'auto.mark-distilled.error', { error: String(e).slice(0, 200) })
+  }
+}
+
 /** 对话调用解析结果：chat 由宿主侧按配置构造（DSH 模型目录或 config.yaml 裸端点）。 */
 export interface ResolvedChat { chat: ChatFn; source: string }
 

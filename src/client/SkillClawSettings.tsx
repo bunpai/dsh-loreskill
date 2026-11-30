@@ -235,6 +235,8 @@ export function SkillClawSettings() {
         </div></div>
         <Num title='每次扫描会话数' k='autoDistillMaxSessions' unit='个' locked={locked.has('autoDistillMaxSessions')} draft={d} set={set}
           hint='每 tick 最多判定多少个最近会话（已判过的自动跳过；默认 5）。' />
+        <Num title='体内反思提醒间隔' k='distillReminderTurns' unit='轮（0=关闭）' locked={locked.has('distillReminderTurns')} draft={d} set={set}
+          hint='每 N 个用户轮次提醒 agent 一次「有没有值得沉淀的」——体内时机补外部裁判盲区；会话内沉淀过的会话自动管道会跳过，不重复处理。默认 10。' />
       </fieldset>
       <fieldset>
         <legend>会话沉淀</legend>

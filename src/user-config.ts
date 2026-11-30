@@ -88,6 +88,7 @@ export function sanitizeUserConfig(raw: Record<string, unknown>, locked: Readonl
     autoDistillIntervalMs: v => typeof v === 'number' && Number.isFinite(v) && (v === 0 || v >= 60000),
     autoDistillMode: v => v === 'candidate' || v === 'auto',
     autoDistillMaxSessions: v => typeof v === 'number' && Number.isFinite(v) && v >= 1,
+    distillReminderTurns: v => typeof v === 'number' && Number.isFinite(v) && v >= 0,
     gitCommit: v => typeof v === 'boolean',
     promptIndexMaxSkills: v => typeof v === 'number' && Number.isFinite(v) && v >= 0,
     recallInject: v => typeof v === 'boolean',
