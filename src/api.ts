@@ -18,7 +18,6 @@ import type { Config } from './config.js'
 import { SkillRepo, expandHome } from './repo.js'
 import { listSessions } from './session.js'
 import { sanitizeUserConfig, userConfigPath, writeUserConfigSync } from './user-config.js'
-import type { AutoCandidate, AutoEvent } from './autodistill.js'
 import { logEvent, readLogTail, logFile } from './log.js'
 
 interface WebServerLike {
@@ -34,12 +33,6 @@ export interface ApiHooks {
   repo: SkillRepo
   applyUser(next: Partial<Config>): void
   sparseUser(user: Partial<Config>): Partial<Config>
-  auto: {
-    state(): Promise<{ processed: Record<string, AutoEvent>; candidates: AutoCandidate[]; events: AutoEvent[] }>
-    tick(force?: boolean): Promise<{ judged: number; note?: string }>
-    candidateOp(op: 'approve' | 'dismiss', sessionId: string, name: string): Promise<{ ok: boolean; message: string }>
-    submit(sessionSel: string, name?: string): Promise<{ ok: boolean; message: string; name?: string; path?: string }>
-  }
 }
 
 function trustedRequest(req: IncomingMessage): boolean {
@@ -178,18 +171,6 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               if (e.at > 0) timeline.push({ type: 'inject', at: e.at, name: e.name, text: '第 ' + e.injectCount + ' 次加载' })
             }
             timeline.push(...await evolveEvents(config.evolveLog))
-            // 自动沉淀事件（judge/save/candidate/submitted 都由这里进时间线）
-            const autoState = await hooks.auto.state()
-            for (const e of autoState.events) {
-              const at = new Date(e.at).getTime()
-              if (!Number.isFinite(at)) continue
-              const text = e.verdict === 'saved' ? '自动沉淀入仓'
-                : e.verdict === 'candidate' ? '自动判定 → 候选'
-                : e.verdict === 'submitted' ? '会话内提交入仓'
-                : e.verdict === 'error' ? '自动沉淀错误'
-                : '自动判定跳过' + (e.detail ? '：' + e.detail : '')
-              timeline.push({ type: 'auto', at, ...(e.name === undefined ? {} : { name: e.name }), text: text + (e.detail && e.verdict !== 'skip' ? '（' + e.detail + '）' : '') })
-            }
             timeline.sort((a, b) => b.at - a.at)
             let sessions = 0
             if (config.sessionsDir !== '') { try { sessions = (await listSessions(config.sessionsDir, 200)).length } catch { /* 目录缺失 → 0 */ } }
@@ -209,12 +190,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               }
             } catch { /* 日志不可读 → 全 0 */ }
             const recall = { injects: recallInjects, converts: recallConverts, skips: recallSkips, rate: recallInjects > 0 ? Math.round(recallConverts / recallInjects * 100) / 100 : 0 }
-            return json(res, 200, { recall, statsFile: expandHome(config.statsFile), sessions, skills: skills.length, cliCount: skills.filter(s => s.hasCli).length, totalInjections: entries.reduce((s, e) => s + e.injectCount, 0), entries, timeline: outTimeline, candidates: autoState.candidates, auto: { intervalMs: config.autoDistillIntervalMs, mode: config.autoDistillMode } })
-          }
-          if (req.method === 'GET' && view === 'candidates') {
-            const autoState = await hooks.auto.state()
-            const config = hooks.getConfig()
-            return json(res, 200, { candidates: autoState.candidates, auto: { intervalMs: config.autoDistillIntervalMs, mode: config.autoDistillMode } })
+            return json(res, 200, { recall, statsFile: expandHome(config.statsFile), sessions, skills: skills.length, cliCount: skills.filter(s => s.hasCli).length, totalInjections: entries.reduce((s, e) => s + e.injectCount, 0), entries, timeline: outTimeline })
           }
           if (req.method === 'GET' && view === 'load') {
             const want = url.searchParams.get('name') ?? ''
@@ -255,25 +231,6 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
           }
           if (req.method === 'POST') {
             const body = await readJson(req)
-            // 自动沉淀操作：候选采纳/忽略、手动 tick、会话内提交
-            const auto = body.auto as { op?: string; sessionId?: string; name?: string } | undefined
-            if (auto !== undefined && typeof auto.op === 'string') {
-              if (auto.op === 'approve' || auto.op === 'dismiss') {
-                if (typeof auto.sessionId !== 'string' || typeof auto.name !== 'string') return json(res, 400, { error: 'sessionId + name required' })
-                const r = await hooks.auto.candidateOp(auto.op, auto.sessionId, auto.name)
-                return json(res, r.ok ? 200 : 400, { ok: r.ok, message: r.message })
-              }
-              if (auto.op === 'tick') {
-                const r = await hooks.auto.tick(true)
-                return json(res, 200, { ok: true, ...r })
-              }
-              if (auto.op === 'submit') {
-                if (typeof auto.sessionId !== 'string' || auto.sessionId === '') return json(res, 400, { error: 'sessionId required' })
-                const r = await hooks.auto.submit(auto.sessionId, typeof auto.name === 'string' ? auto.name : undefined)
-                return json(res, r.ok ? 200 : 400, r)
-              }
-              return json(res, 400, { error: 'unknown auto op: ' + auto.op })
-            }
             const raw = (body.config !== undefined ? body.config : body) as Record<string, unknown>
             if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return json(res, 400, { error: 'config object required' })
             const { user, ignored } = sanitizeUserConfig(raw, hooks.locked)

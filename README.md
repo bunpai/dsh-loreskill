@@ -38,8 +38,8 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 | `load` | `name` | 载入技能正文（`maxBodyChars` 截断）+ resources 清单，记一次 inject |
 | `sessions` | — | 列出 sessionsDir 下的会话（id/时间/cwd/preset/大小），时间倒序 |
 | `transcript` | `name` | 会话浓缩为 USER/ASSISTANT/CALLS/TOOL-ERR/TURN-END 摘要（`maxTranscriptChars` 截断）。`name` 接受：`last`、完整 id、裸 UUID、id 前缀 |
-| `save` | `name` `body` | 把提炼好的 SKILL.md 全文原子写入 `<repoDir>/<name>/`（名校验）。重名默认拒绝；`overwrite=true` 更新已有技能（旧版自动归档 `versions/vN`）。可选 `scope`/`workspace`/`cwd` 打作用域标签 |
-| `distill` | `name` | 一键成稿：transcript 压缩会话 → 调沉淀模型写 SKILL.md → save。可选 `session`（id 前缀/last，默认 last）、`instruction`（额外要求）。模型来源见"沉淀模型回退链" |
+| `save` | `name` `body` | **体内沉淀主路径（beta.21 起）**——agent 亲历会话亲手撰写。原子写入 `<repoDir>/<name>/`。重名默认拒绝；`overwrite=true` 更新（旧版归档 `versions/vN`）。可选 `scope`/`workspace`/`cwd` 作用域标签；可选 `cli` 参数把稳定命令固化成 `scripts/cli.py`（随技能走，比正文描述可靠）。落盘前自动剥离元流程污染行 + 生成触发短语富化（见下） |
+| `distill` | `name` | 体外成稿（降级路径）：transcript 压缩会话 → 调沉淀模型代写 SKILL.md → save。**只在自己没亲历的长会话/杂乱会话用**——亲历的会话用 save 亲手写质量更高。可选 `session`（id 前缀/last，默认 last）、`instruction` |
 | `crystallize` | `name` | 幂等生成 `scripts/cli.py` argparse 脚手架 + 改写指引（技能不存在则报错提示先 save） |
 | `scope` | `name` `scope` | 变更技能作用域标签：`global` ↔ `workspace` 双向切换。转 workspace 时绑定路径取 `workspace` 参数 → `cwd` → 技能已有绑定 → `originWorkspace` |
 
@@ -55,10 +55,6 @@ distill 时的碎片合并只管沉淀当下；历史存量（同一任务家族
 - `merge`：`name`（幸存者）+ `absorb`（被吸收者）——LLM 融合两版正文写入幸存者（versions/vN 归档），被吸收者移入 `<repoDir>/.merged-archive/` 物理可恢复
 
 合并是不可逆操作，插件不自动执行——先 `similars` 看清单，由人或 agent 逐对决定。
-
-### 自动沉淀错误重试（beta.15 起）
-
-glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不再试）——现在瞬时故障自动重试一次（间隔 3s），再败才标记 error；错误消息带终局原因细节。
 
 ## 配置
 
@@ -81,32 +77,32 @@ glm 系偶发流式终局 error 导致会话永久丢失（标记 processed 不�
     rescanIntervalMs: 10000
     distillProvider: ''                              # 沉淀成稿 provider（DSH 模型目录 id；空=回退 config.yaml）
     distillModel: ''                                 # 沉淀成稿模型（DSH 模型目录 id；空=回退）
-    autoDistillIntervalMs: 0                         # 自动沉淀扫描间隔；0=关闭，最小 60000
-    autoDistillMode: candidate                       # candidate=人工采纳(默认) | auto=直接入仓
-    autoDistillMaxSessions: 5                        # 每 tick 最多扫描的最近会话数
     promptIndexMaxSkills: 15                         # system prompt 索引条数上限（0=关闭索引）
+    enrichTriggers: true                             # 沉淀时生成「用户可能的说法」触发短语注入正文（索引富化）
+    distillReminderTurns: 10                         # 每 N 个用户轮次提醒 agent 沉淀一次（0=关闭）
     recallInject: true                               # 主动召回总开关（pre-step 检索注入）
     recallMinScore: 4                                # 召回 BM25 最低分（噪声~2 信号~6+，4 是实测分界线）
     recallMaxSkills: 2                               # 单次最多召回几个技能指针
 ```
 
-- **长会话重判**：早期被判「不值得」的会话不会永久漏网——日志较上次判定增长 ≥4KB 且冷却 ≥30min 后自动重判（同名去重天然幂等）。judge 输入为头 55% + 尾 45% 采样，尾部纠正信号不丢失。
 - **泛化命名与描述（beta.7）**：judge/起名/成稿三级 prompt 都要求用「能力/问题类型」词汇
   （好：xlsx-batch-plotting；坏：zifu-changui-plot 这类领域实例/日期/项目名），
   description 先能力后实例 ≤90 字——未来会话用不同领域词汇描述同类问题也要能命中。
   judge 还会收到已有技能名单：同主题归并到已有名（靠同名去重防碎片），真正新颖才起新名。
 ## 版本控制（git 集成）
 
-`gitCommit`（默认 true）：仓在 git 仓库内时，`save`/`distill`/`crystallize`/`scope` 写盘后自动 `git commit` 该技能目录（pathspec 限定，不碰仓内其他改动）；不在 git 仓内静默跳过。`
+`gitCommit`（默认 true）：`save`/`distill`/`crystallize`/`scope` 写盘后自动 `git commit` 该技能目录（pathspec 限定，不碰仓内其他改动）。**仓还不是 git 仓库时自动 `git init`**（beta.21 起——Windows 实机 `git.skip` 刷屏的修复）；commit 缺身份时用 `-c user.name=loreskill` 一次性身份重试，不污染用户全局 git 配置。`
 设计依据（Lauren 播客方法论）：纠正在上下文里会蒸发，写进 skill 文件才算数；仓必须版本控制+远端备份，防止机器/VM 重置丢技能。
 
 - **安全边界**：只在技能仓向上 ≤3 层内且不是 $HOME 的 git 仓中生效（防止误提交进无关父仓）；只 commit 不 push；进程内互斥锁串行化，并发 save/tick 不会撞 index.lock 或 versions/vN 竞态。
-## 自动沉淀（evolve 式管道）
+## 体内沉淀（beta.21 起，取代外部自动管道）
 
-- 开 `autoDistillIntervalMs` 后插件每 tick 扫最近 N 个会话：太短的跳过 → 沉淀模型 judge（值得沉淀？名字？理由？）→ `autoDistillMode` 决定**进候选队列**（面板「沉淀日志」页签采纳/忽略）或**直接入仓**。
-- 已判过的会话记录在 `auto-distill.json`（用户层配置旁），不会重复判定；面板时间线有独立的自动沉淀事件流。
-- **会话内提交**：让主 agent 调 `loreskill distill`（成稿入仓）或 API `POST {auto:{op:'submit',sessionId}}`（跳过 judge 直接成稿，可选 name）。
-- API：`GET ?view=candidates`；`POST {auto:{op:'approve'|'dismiss'|'tick'|'submit', sessionId?, name?}}`（tick 为手动触发一次扫描）。
+**设计转向**：外部 evolve 式自动扫描（post-hoc 裁判重建 transcript）已移除——证据是它在 Windows 实机上碎片化爆炸（同主题测量技能裂变 7 个变体）。改为纯体内沉淀：亲历会话的 agent 是最好的作者，它带着完整上下文判断什么值得沉淀、怎么抽象。
+
+- **主路径**：agent 调 `save` 亲手撰写技能（工具描述与反思提醒都引导这条路）；`cli` 参数把稳定命令固化成 `scripts/cli.py`。
+- **降级路径**：`distill` 只在内容又长又杂、agent 自己写不动时用（代写模型 quality 取决于所选沉淀模型）。
+- **内容边界**：distill prompt 严禁把「loreskill action=load」「召回提示」等元流程文字写进正文（beta.21 前 Windows 仓实锤污染——技能正文教模型调不存在的工具=字面乱调用）；save/distill 落盘前一律自动剥离（`stripLoreskillBoilerplate`）。
+- **索引富化（`enrichTriggers`，默认开）**：沉淀时用沉淀模型生成 8-12 条「用户可能的说法」（口语/症状/错误信息/任务目标版）写入正文「## 触发短语」节——BM25 检索面实质扩大，零运行时成本，无 embedding 的机器同等受益。已带的技能跳过（幂等）。
 - API key 解析链：`apiKey` 直给 → 进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段（宿主 provider 存的 key 也能复用）。
 
 ### embedding key 解析（beta.19 修复）
@@ -115,9 +111,9 @@ embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyE
 
 ### 体内沉淀反思提醒（beta.18 起）
 
-每 N 个用户轮次（`distillReminderTurns`，默认 10，0=关闭）向 agent 注一条几十 token 的反思提示：「这段会话至今有没有值得沉淀的」。这是 hermes 式反思触发器，与 auto-distill 外部裁判互补——agent 体内亲历会话，对什么值得沉淀的判断质量天然高一层；外部裁判是事后重建 transcript。文案明写「没有可沉淀的就忽略，不要为凑数硬写」。
+每 N 个用户轮次（`distillReminderTurns`，默认 10，0=关闭）向 agent 注一条几十 token 的反思提示：「这段会话至今有没有值得沉淀的——有就用 save 亲手写」。这是 hermes 式反思触发器：agent 体内亲历会话，对什么值得沉淀的判断质量天然高于任何事后重建。文案明写「没有可沉淀的就忽略，不要为凑数硬写」；只数有真实用户文本的轮次（插件消息不算）；首次观察只记基线不提醒。
 
-**协调机制**：会话内 agent 用 `distill`/`save` 沉淀成功后，该会话自动写入 auto-distill 的 processed（`verdict=saved`，detail=会话内沉淀），外部管道不再重复判定。沉淀后继续增长 ≥4KB 的新内容仍可能被重判——这是刻意设计（新内容可能有新知识），重复靠 dedupe/exists 防线兜底。
+**协调机制**：提醒/`distill`/`save` 都带 dedupe 防线——同主题技能靠碎片合并（embedding cosine 或 jaccard）归并进已有版本而非平行繁殖。
 
 ### 沉淀模型回退链
 
@@ -305,3 +301,9 @@ BM25 打分对 **CJK 单字 token 降权至 1/4**——单字不携带语义，�
 | 真实任务（真命中） | 6.8–16.3 | 5.3–10.4（稳定触发） |
 
 已知限制：单文档仓（N=1）时 idf 无区分度、绝对分数压缩，召回基本不触发——仓里至少保持 2 个以上技能才有意义。
+
+### 召回家族折叠与重复加载警告（beta.21 起）
+
+- **家族折叠**：召回候选按名字 token 集 Jaccard≥0.5 聚簇，簇内只留分数最高的一个代表注入——同主题技能的多个变体不再挤占 `recallMaxSkills` 名额（Windows 实机教训：测量家族 6 个变体一次注入 4 个）。
+- **重复 load 警告**：同 agent 同会话第 2 次起 load 同名技能，正文前插入警告（「内容与之前完全相同——如果忘了内容，是你自己的上下文被压缩了，用 read 工具读文件更省 token」）。Windows 实机压缩后失忆重复加载（同技能 8 步内 load 两次）的缓解。
+- **召回提示文案**：beta.17 起明示「即使能直接读文件也请走 load——inject_count 遥测是技能演化（排序/合并/淘汰）的唯一数据来源」。

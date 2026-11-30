@@ -15,8 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 interface SkillRow { name: string; description: string; resources: string[]; injectCount: number; status?: string; hasCli: boolean; cliCmd?: string; effectiveness?: number; positive?: number; negative?: number; scope?: string; workspace?: string }
 interface StatEntry { name: string; injectCount: number; positive: number; negative: number; neutral: number; effectiveness: number; lastInjectedAt: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
-interface AutoCandidate { sessionId: string; name: string; reason: string; at: string }
-interface LogPayload { statsFile: string; sessions: number; skills: number; cliCount: number; totalInjections: number; recall?: { injects: number; converts: number; skips: number; rate: number }; entries: StatEntry[]; timeline: TimelineEvent[]; candidates?: AutoCandidate[]; auto?: { intervalMs: number; mode: string } }
+interface LogPayload { statsFile: string; sessions: number; skills: number; cliCount: number; totalInjections: number; recall?: { injects: number; converts: number; skips: number; rate: number }; entries: StatEntry[]; timeline: TimelineEvent[] }
 interface ListPayload { repoDir: string; retrieval: string; skills: SkillRow[] }
 interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string }
 
@@ -261,29 +260,16 @@ export function LoreSkillPage() {
       </div>}
     </div>}
 
-    {tab === 'log' && log !== undefined && <LogView log={log} onAct={() => void refreshLog()} />}
+    {tab === 'log' && log !== undefined && <LogView log={log} />}
     {tab === 'log' && log === undefined && logError === undefined && <div className='skc-empty'>{'加载日志…'}</div>}
   </div>
 }
 
-const DOT: Record<string, string> = { inject: 'skc-dot-inject', cli: 'skc-dot-cli', skill: 'skc-dot-skill', evolve: 'skc-dot-evolve', auto: 'skc-dot-auto' }
+const DOT: Record<string, string> = { inject: 'skc-dot-inject', cli: 'skc-dot-cli', skill: 'skc-dot-skill', evolve: 'skc-dot-evolve' }
 
-function LogView({ log, onAct }: { log: LogPayload; onAct?: () => void }) {
+function LogView({ log }: { log: LogPayload }) {
   const [fold, setFold] = useState<Record<string, boolean>>({})
   const toggleFold = (k: string) => setFold(f => ({ ...f, [k]: !f[k] }))
-  const [busy, setBusy] = useState<string>()
-  const act = async (auto: { op: string; sessionId: string; name: string }) => {
-    const key = auto.sessionId + '|' + auto.name
-    if (busy !== undefined) return
-    setBusy(key)
-    try {
-      const r = await fetch('/api/dsh-loreskill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ auto }) })
-      const b = await r.json() as { message?: string }
-      if (b.message !== undefined) window.alert(b.message)
-    } catch (e) { window.alert(String(e)) }
-    setBusy(undefined)
-    onAct?.()
-  }
   const top = log.entries.slice(0, 8)
   const maxInject = Math.max(1, ...top.map(e => e.injectCount))
   return <>
@@ -294,34 +280,6 @@ function LogView({ log, onAct }: { log: LogPayload; onAct?: () => void }) {
           <div className='skc-stat' title={'注入后 15 分钟内 load 视为转化；skips 为无工具子代理跳过数'}><dt>{'召回转化'}</dt><dd>{log.recall === undefined ? '—' : log.recall.converts + '/' + log.recall.injects + (log.recall.injects > 0 ? ' (' + Math.round(log.recall.rate * 100) + '%)' : '')}</dd></div>
       <div className='skc-stat'><dt>{'已固化 CLI'}</dt><dd>{log.cliCount + ' / ' + log.skills}</dd></div>
     </dl>
-
-    {(log.candidates?.length ?? 0) > 0 && <>
-      <button className='skc-fold' onClick={() => toggleFold('cand')} aria-expanded={!fold.cand}>
-        <span className={'skc-chev' + (fold.cand ? ' skc-chev-off' : '')}>{'▾'}</span>
-        {'候选技能 · 自动判定待采纳'}
-        <span className='skc-fold-n'>{(log.candidates ?? []).length + ' 条 · ' + (fold.cand ? '点击展开' : '点击收起')}</span>
-      </button>
-      {!fold.cand && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {(log.candidates ?? []).map(c => <div key={c.sessionId + c.name} className='skc-cand'>
-          <div style={{ minWidth: 0 }}>
-            <div className='skc-cand-name'>{c.name}</div>
-            <div className='skc-cand-reason'>{c.reason + ' · ' + c.at}</div>
-          </div>
-          <div className='skc-cand-act'>
-            {busy === c.sessionId + '|' + c.name
-              ? <span className='skc-cand-busy'>{'成稿中…大会话可能要一两分钟'}</span>
-              : <>
-                <button className='skc-ok' disabled={busy !== undefined} onClick={() => void act({ op: 'approve', sessionId: c.sessionId, name: c.name })}>{'采纳入仓'}</button>
-                <button disabled={busy !== undefined} onClick={() => void act({ op: 'dismiss', sessionId: c.sessionId, name: c.name })}>{'忽略'}</button>
-              </>}
-          </div>
-        </div>)}
-      </div>}
-    </>}
-
-    {log.auto !== undefined && log.auto.intervalMs > 0 && <div className='skc-empty' style={{ border: 0, padding: '0 2px', fontSize: 10.5 }}>
-      {'自动沉淀运行中：每 ' + Math.round(log.auto.intervalMs / 60000) + ' 分钟扫描 · ' + (log.auto.mode === 'auto' ? 'judge 通过直接入仓' : 'judge 通过进候选队列')}
-    </div>}
 
     <button className='skc-fold' onClick={() => toggleFold('loads')} aria-expanded={!fold.loads}>
       <span className={'skc-chev' + (fold.loads ? ' skc-chev-off' : '')}>{'▾'}</span>

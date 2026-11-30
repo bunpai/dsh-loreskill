@@ -45,14 +45,11 @@ export interface Config {
   distillProvider: string
   /** 沉淀成稿模型（DSH 模型目录 model id；空=同上回退） */
   distillModel: string
-  /** 自动沉淀扫描间隔毫秒；0=关闭（默认）。最小 60000 */
-  autoDistillIntervalMs: number
-  /** 'candidate'=judge 通过进候选队列人工采纳；'auto'=直接成稿入仓 */
-  autoDistillMode: 'candidate' | 'auto'
-  /** 每 tick 最多扫描多少个最近会话 */
-  autoDistillMaxSessions: number
   /** 体内沉淀反思提醒：每 N 个用户轮次提醒一次（0=关闭）。 */
   distillReminderTurns: number
+  /** 沉淀时索引富化：save/distill 落盘前用沉淀模型生成 8-12 条「用户可能的说法」
+   *  触发短语追加进正文——BM25 靠词汇重叠，换皮说法从此也能命中（beta.21）。 */
+  enrichTriggers: boolean
   /** 沉淀/更新/scope 变更后自动本地 git commit（向上 ≤3 层内有仓才生效；只 commit 不 push） */
   gitCommit: boolean
   /** system prompt 索引最多列多少个技能（0=不注入索引）。索引是召回的关键：
@@ -87,10 +84,8 @@ export const DEFAULT_CONFIG: Config = {
   evolveLog: '',
   distillProvider: '',
   distillModel: '',
-  autoDistillIntervalMs: 0,
-  autoDistillMode: 'candidate',
-  autoDistillMaxSessions: 5,
   distillReminderTurns: 10,
+  enrichTriggers: true,
   gitCommit: true,
   promptIndexMaxSkills: 15,
   recallInject: true,

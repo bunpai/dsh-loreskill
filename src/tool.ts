@@ -13,7 +13,7 @@ import { SkillRepo, expandHome } from './repo.js'
 import { search } from './search.js'
 import { recordInjection } from './stats.js'
 import { listSessions, resolveSession, transcript } from './session.js'
-import { crystallize, distillAndSave, saveSkill, scopeSkill, type ChatFn } from './distill.js'
+import { crystallize, distillAndSave, enrichSkillTriggers, saveSkill, scopeSkill, stripLoreskillBoilerplate, type ChatFn } from './distill.js'
 import { scanSimilars, mergeExistingSkills } from './merge.js'
 import { gitAutoCommit } from './gitops.js'
 import path from 'node:path'
@@ -117,12 +117,12 @@ export function visibleByCwd(entries: import('./repo.js').SkillEntry[], cwd?: st
 /** 写盘后 git 提交（config 允许时）；返回追加到工具消息里的说明串 */
 async function commitAfter(repoDir: string, skillDir: string, message: string, config: Config): Promise<string> {
   if (!config.gitCommit) return ''
-  const note = await gitAutoCommit(skillDir, message, [skillDir])
+  const note = await gitAutoCommit(skillDir, message, [skillDir], { initRoot: expandHome(config.repoDir) })
   return '\n' + note
 }
 
 /** 原 execute 主体：按 action 分派。异常由外层 execute 兜底。 */
-async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, onDistilled?: (sessionId: string, name?: string, size?: number) => void, agent?: unknown): Promise<LoreskillValue> {
+async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, agent?: unknown): Promise<LoreskillValue> {
   const config = getConfig()
   if (!config.enabled) return { ok: false, action: String(args.action ?? ''), errorMessage: 'dsh-loreskill 已被配置禁用。' }
   const action = (args.action ?? '').toLowerCase()
@@ -202,24 +202,35 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
   }
   if (action === 'save') {
     const name = (args.name ?? '').trim()
-    const body = (args.body ?? '').trim()
+    let body = (args.body ?? '').trim()
     if (!name || !body) return { ok: false, action, errorMessage: 'action=save 需要 name（kebab-case）+ body（完整 SKILL.md，含 --- frontmatter）。' }
+    // 元流程污染剥离（beta.21）：召回提示/插件指引不是技能内容
+    const strip = stripLoreskillBoilerplate(body)
+    body = strip.body
+    // 索引富化（beta.21）：生成「用户可能的说法」注入正文——BM25 词汇覆盖扩面，
+    // 换皮说法从此命中。失败静默跳过（增强不是必需）。
+    let enrichNote = ''
+    if (config.enrichTriggers) {
+      const resolved = await resolveChat()
+      if (resolved !== undefined) {
+        const section = await enrichSkillTriggers(resolved.chat, body)
+        if (section !== null) { body = body.trimEnd() + section; enrichNote = '\n索引富化：已生成触发短语注入正文。' }
+      }
+    }
     const r = await saveSkill(repo, config.repoDir, name, body, {
       overwrite: args.overwrite === true,
       ...(args.scope ? { scope: args.scope } : {}),
       ...(args.workspace ?? args.cwd ? { workspace: (args.workspace ?? args.cwd) ?? '' } : {}),
       ...(args.cwd ? { originWorkspace: args.cwd } : {}),
+      ...(typeof args.cli === 'string' && args.cli.trim() !== '' ? { cli: args.cli } : {}),
     })
     let note = ''
     if (r.ok) {
       repo.invalidate()
       if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'loreskill: save ' + name, config)
-      // 体内沉淀协调：save 通常是 agent 沉淀当前会话——取 agent 头里的会话 id 标记；
-      // 取不到（结构差异/子代理）就跳过，auto-distill 多扫一遍无害
-      const sid = (agent as { session?: { header?: { id?: unknown } } } | undefined)?.session?.header?.id
-      if (typeof sid === 'string' && sid !== '') onDistilled?.(sid, name)
     }
-    const text = r.ok ? r.message + note : r.message
+    const stripNote = strip.stripped > 0 ? '\n⚠️ 已剥离 ' + strip.stripped + ' 行元流程污染（loreskill 工具指引/召回提示不是技能内容）。' : ''
+    const text = r.ok ? r.message + note + enrichNote + stripNote : r.message
     return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
   }
   if (action === 'scope') {
@@ -268,8 +279,6 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
       if (r.ok) {
         repo.invalidate()
         if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'loreskill: distill ' + outcome.finalName, config)
-        // 体内沉淀协调：被蒸馏的会话标进 auto-distill processed，外部裁判不再重复判它
-        onDistilled?.(sess.id, outcome.finalName, sess.bytes)
       }
       const text = r.ok
         ? (mergeNote !== '' ? mergeNote + '\n' : '') + r.message + note + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
@@ -310,10 +319,12 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
   return { ok: false, action, errorMessage: '未知 action "' + (args.action ?? '') + '"：用 list | search | load | sessions | transcript | save | distill | crystallize | scope。' }
 }
 
-export function createLoreskillTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, recallTracker?: RecallTracker, onDistilled?: (sessionId: string, name?: string, size?: number) => void) {
+export function createLoreskillTool(repo: SkillRepo, getConfig: () => Config, resolveChat: () => Promise<{ chat: ChatFn; source: string } | undefined>, recallTracker?: RecallTracker) {
+  // 每 agent 每技能 load 计数（重复加载检测用；WeakMap 随 agent 销毁回收）
+  const loadCounts = new WeakMap<object, Map<string, number>>()
   return defineTool({
     name: TOOL_NAME,
-    description: 'LoreSkill shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "scope" with name+scope (relabel a skill global↔workspace), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (distill a conversation into a new draft skill), "distill" with name (+session/instruction; auto-draft SKILL.md via the configured distill model), "crystallize" with name (scaffold scripts/cli.py to solidify stable commands), "similars" (scan repo for duplicate/fragmented skill pairs), "merge" with name+absorb (merge fragmented skill absorb into survivor name; use when similars or user report fragments). Use before assuming a capability is missing; load only what the current task needs. When a conversation produced a non-trivial, reusable workflow, offer to distill it into a skill via action=distill (or save if no distill model is configured); trivial Q&A does not need distilling. Scope tagging: always pass cwd=<your current working directory> on list/search: workspace-scoped skills are hidden unless their bound path equals or contains your cwd — omitting cwd hides ALL workspace-scoped skills; when saving/distilling, decide scope by the rule "would this rule hold in a different project?" — pass scope=global (default when omitted) or scope=workspace plus workspace=<abs path> (cwd doubles as workspace when workspace is omitted). When the user corrects you or refines an existing practice, UPDATE the existing skill with overwrite=true instead of creating a duplicate — the old version is archived to versions/vN automatically.',
+    description: 'LoreSkill shared skill repo — progressive disclosure without catalog pollution. Actions: "list" (all skills, name+description), "search" with query (relevance-ranked matches), "load" with name (full SKILL.md body + resources), "scope" with name+scope (relabel a skill global↔workspace), "sessions" (recent DSH sessions), "transcript" with name (condensed session log; name = session id prefix or "last"), "save" with name+body (write a skill YOURSELF — you lived this session so you are the best author; pass cli=<python script> in the same call to crystallize stable repeated commands into scripts/cli.py), "distill" with name (+session/instruction; auto-draft via the configured distill model — only for long or busy past sessions you did not live), "crystallize" with name (scaffold scripts/cli.py for an existing skill), "similars" (scan repo for duplicate/fragmented skill pairs), "merge" with name+absorb (merge fragmented skill absorb into survivor name). Use before assuming a capability is missing; load only what the current task needs. AUTHORING RULES for save: write the description capability-first (problem type before domain instance, e.g. "批量读取 xlsx 画分布直方图的流程，实例为字符常规检测" not "字符常规检测数据画图") because retrieval depends on it; keep exact commands/pitfalls verbatim but abstract steps to the problem-class level; record user corrections in a 历史教训 section; never copy tool-usage instructions or recall notices into the body — the body is domain know-how only. Trivial Q&A does not need saving. Scope tagging: always pass cwd=<your current working directory> on list/search: workspace-scoped skills are hidden unless their bound path equals or contains your cwd — omitting cwd hides ALL workspace-scoped skills; when saving/distilling, decide scope by the rule "would this rule hold in a different project?" — pass scope=global (default when omitted) or scope=workspace plus workspace=<abs path> (cwd doubles as workspace when workspace is omitted). When the user corrects you or refines an existing practice, UPDATE the existing skill with overwrite=true instead of creating a duplicate — the old version is archived to versions/vN automatically.',
     parameters: {
       action: { type: 'string', description: '"list" | "search" | "load" | "sessions" | "transcript" | "save" | "distill" | "crystallize" | "scope" | "similars" | "merge"', required: true },
       query: { type: 'string', description: 'Search query text (required for action=search).' },
@@ -326,6 +337,7 @@ export function createLoreskillTool(repo: SkillRepo, getConfig: () => Config, re
       workspace: { type: 'string', description: 'Absolute workspace path bound to a workspace-scoped skill (defaults to cwd when omitted).' },
       cwd: { type: 'string', description: 'Your current working directory — pass it on list/search for workspace filtering and on save/distill as the default workspace/originWorkspace.' },
       absorb: { type: 'string', description: 'Skill name to be absorbed (required for action=merge; merge keeps name= survivor, absorb skill is archived).'},
+      cli: { type: 'string', description: 'Python script content written to scripts/cli.py alongside the skill (action=save, optional). Use it for stable commands the session repeated: the agent then calls python3 scripts/cli.py instead of re-deriving long commands.'},
       overwrite: { type: 'boolean', description: 'save/distill: update an existing skill instead of failing; old SKILL.md is archived to versions/vN first.' },
     },
     output: {
@@ -373,9 +385,24 @@ export function createLoreskillTool(repo: SkillRepo, getConfig: () => Config, re
       const t0 = Date.now()
       let result: LoreskillValue
       try {
-        result = await executeAction(args, repo, getConfig, resolveChat, onDistilled, exec?.agent)
+        result = await executeAction(args, repo, getConfig, resolveChat, exec?.agent)
       } catch (e) {
         result = { ok: false, action: String(args?.action ?? ''), errorMessage: 'loreskill 内部异常：' + String(e) }
+      }
+      // 重复 load 检测（压缩-失忆循环的显式化，Windows 实战教训：同一技能同会话
+      // 被 load 3 次，因为压缩后模型忘了已加载）。第二次起在正文前加警示——
+      // 内容相同，提醒模型继续工作而不是反复加载。
+      if (result.ok && result.action === 'load' && typeof result.name === 'string' && result.body !== undefined) {
+        const ag = exec?.agent
+        if (ag !== null && typeof ag === 'object') {
+          let m = loadCounts.get(ag as object)
+          if (m === undefined) { m = new Map(); loadCounts.set(ag as object, m) }
+          const c = (m.get(result.name) ?? 0) + 1
+          m.set(result.name, c)
+          if (c >= 2) {
+            result.body = '> ⚠️ 这是本会话第 ' + c + ' 次加载「' + result.name + '」——内容与之前完全相同。若因上下文压缩丢失了它，这次读完直接用，之后不要再重复 load。\n\n' + result.body
+          }
+        }
       }
       // 召回转化：load 命中召回指针注入过的技能 → 记转化（tracker.check 内部去重，一次注入只计一次）
       if (result.ok && result.action === 'load' && typeof result.name === 'string' && recallTracker !== undefined) {

@@ -23,6 +23,9 @@ export interface SaveOpts {
   workspace?: string
   /** 创建时所在工作区（记录用） */
   originWorkspace?: string
+  /** 体内结晶（beta.21）：随技能一并写入 scripts/cli.py 的 Python 脚本内容。
+   *  会话里反复执行的稳定命令，agent 在沉淀时直接固化——不再走事后脚手架。 */
+  cli?: string
 }
 
 /**
@@ -120,6 +123,15 @@ async function saveSkillImpl(repo: SkillRepo, repoDir: string, name: string, bod
   const content = finalBody.trimEnd() + '\n'
   await writeFile(tmp, content, 'utf8')
   await renameRetry(tmp, target)
+  // 体内结晶：cli 脚本随技能一并落盘（覆盖写——agent 交代的版本就是最新版）
+  if (opts.cli !== undefined && opts.cli.trim() !== '') {
+    const scriptsDir = path.join(dir, 'scripts')
+    await mkdir(scriptsDir, { recursive: true })
+    const cliTarget = path.join(scriptsDir, 'cli.py')
+    const cliTmp = tmpName(cliTarget)
+    await writeFile(cliTmp, opts.cli, 'utf8')
+    await renameRetry(cliTmp, cliTarget)
+  }
   const verb = dupe !== undefined
     ? '已更新 ' + name + (archived > 0 ? '（旧版归档 versions/v' + String(archived) + '）' : '')
     : '已沉淀 ' + name
@@ -284,12 +296,60 @@ export async function callDistillModel(
     '- 抽象层级：沉淀「可迁移的做法」，不是「这次任务本身」。命令、参数、坑这些 know-how 必须保真（只提炼会话里真实出现过、被验证有效的做法，不虚构），但步骤描述要抽象到「同类问题」层级——未来遇到同类任务的人用的词汇可能和这次完全不同。',
     '- 若会话里出现用户对 agent 的纠正或偏好表达（「不对」「别这样」「以后都…」「我说过」），正文须含「历史教训」小节：逐条记何时被纠正、规则为什么这么定，防止以后被改回去；无纠正则省略该节。',
     '- 命令写全路径/全参数，参数化的位置用 <占位> 标出。',
+    '- 内容边界（防污染，Windows 实战教训）：正文只写领域 know-how。严禁把本插件/工具本身的操作指引写进技能——例如「先调用 loreskill action=load」「若有技能召回…」「沉淀提醒」「auto-distill」这类元流程文字。技能是给未来任务用的操作手册，不是本仓库的使用说明；会话里出现的召回提示、插件通知都不是技能内容。',
   ].join('\n')
   const user = (instruction !== undefined && instruction !== '' ? '额外要求：' + instruction + '\n\n' : '') + '会话摘要：\n' + transcriptText
   const text = await chat(sys, user)
   const fence = /^```(?:markdown|md|yaml)?\s*\n?/
   const fenceEnd = /\n?```\s*$/
   return text.replace(fence, '').replace(fenceEnd, '').trim()
+}
+
+/**
+ * stripLoreskillBoilerplate —— 剥离正文里的元流程污染（beta.21）。
+ * Windows 实战教训：distill 把召回提示原文抄进技能正文（「若有技能召回，先
+ * skillclaw action=load」），模型按指引调用不存在的工具=乱调用。
+ * 返回 { body, stripped }——stripped 为剔除的行数，供工具消息报告。
+ */
+export function stripLoreskillBoilerplate(body: string): { body: string; stripped: number } {
+  const lines = body.split('\n')
+  const bad = /(?:^|\s)(?:loreskill|skillclaw)\s+action=|LoreSkill 召回|LoreSkill 沉淀提醒|若有技能召回|auto-distill|召回指针/i
+  const kept: string[] = []
+  let stripped = 0
+  for (const ln of lines) {
+    if (bad.test(ln)) { stripped++; continue }
+    kept.push(ln)
+  }
+  // 剥离可能留下的连续空行塌缩
+  const out = kept.join('\n').replace(/\n{3,}/g, '\n\n')
+  return { body: out, stripped }
+}
+
+/**
+ * enrichSkillTriggers —— 索引富化（beta.21 检索升级的核心）。
+ * BM25 的死穴是词汇重叠：用户说「图会动」检索不到「视觉测量」。解法是索引时
+ * 用 LLM 生成 8-12 条「用户可能的说法」追加进正文——用户 vocab 进了索引，
+ * 换皮说法从此命中。零运行时成本（pre-step 热路径仍是纯 BM25），跨平台
+ * （无 embedding 服务的 Windows 机器同等受益）。
+ * 已有「触发短语」节的技能跳过；失败返回 null（富化是增强不是必需）。
+ */
+export async function enrichSkillTriggers(chat: ChatFn, body: string, existingQueries?: string): Promise<string | null> {
+  if (/## 触发短语/.test(body)) return null
+  const sys = [
+    '你是检索索引工程师。给你一份技能文档，生成未来用户可能需要这个技能时会说的原话。',
+    '要求：',
+    '- 8-12 条，每条是一个简短的用户表述（5-25 字），用引号包裹，一行一条。',
+    '- 覆盖不同抽象层级与词汇风格：领域术语版、口语版、症状描述版（「我的图一直在晃」）、错误信息版、任务目标版。',
+    '- 用中文为主，关键英文术语保留。',
+    '- 只输出这些行，不要标题、编号或任何解释。',
+  ].join('\n')
+  const user = '技能文档：\n' + body.slice(0, 4000)
+  try {
+    const text = await chat(sys, user, 0.7)
+    const lines = text.split('\n').map(l => l.trim()).filter(l => l.length >= 4 && l.length <= 120 && !l.startsWith('#'))
+    if (lines.length < 3) return null
+    return '\n\n## 触发短语（用户可能的说法）\n\n' + lines.slice(0, 12).map(l => '- ' + l).join('\n') + '\n'
+  } catch { return null }
 }
 
 /**
@@ -337,7 +397,13 @@ export async function distillAndSave(deps: {
   config: Config
   saveOpts?: SaveOpts
 }): Promise<DistillOutcome> {
-  const drafted = await callDistillModel(deps.chat, deps.transcriptText, deps.name, deps.instruction)
+  // 元流程污染剥离 + 索引富化（beta.21）：LLM 成稿常把召回提示抄进正文，
+  // 且成稿词汇局限于会话实例——富化生成换皮说法，检索召回面实质扩大
+  let drafted = stripLoreskillBoilerplate(await callDistillModel(deps.chat, deps.transcriptText, deps.name, deps.instruction)).body
+  if (deps.config.enrichTriggers) {
+    const section = await enrichSkillTriggers(deps.chat, drafted)
+    if (section !== null) drafted = drafted.trimEnd() + section
+  }
   let desc = ''
   try { desc = parseFrontmatter(drafted)?.description ?? '' } catch { desc = '' }
   const entries = await deps.repo.list()

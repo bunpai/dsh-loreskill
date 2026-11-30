@@ -222,21 +222,17 @@ export function LoreSkillSettings() {
         </div></div>
       </fieldset>
       <fieldset>
-        <legend>自动沉淀</legend>
-        <p className='sc-legendsub'>{'evolve 式定时管道：扫最近会话 → 模型判定值不值得沉淀 → 候选队列或直接入仓。会话内可随时让主 agent 调 loreskill 工具的 distill/save 动作手动沉淀。'}</p>
-        <Num title='扫描间隔' k='autoDistillIntervalMs' unit='毫秒（0=关闭）' locked={locked.has('autoDistillIntervalMs')} draft={d} set={set}
-          hint='例如 600000 = 每 10 分钟扫一次最近会话做判定；默认 0 关闭。' />
-        <div className='sc-row'><Name title='判定通过后的去向' k='autoDistillMode' /><div className='sc-field'>
-          <select value={String(d.autoDistillMode ?? 'candidate')} disabled={locked.has('autoDistillMode')} onChange={e => set('autoDistillMode', e.target.value)}>
-            <option value='candidate'>{'candidate — 进候选队列，面板人工采纳（推荐）'}</option>
-            <option value='auto'>{'auto — 直接成稿入仓（全自动）'}</option>
-          </select>
-          <Hint>{'候选队列显示在面板「沉淀日志」页签，每条可采纳/忽略。'}</Hint>
-        </div></div>
-        <Num title='每次扫描会话数' k='autoDistillMaxSessions' unit='个' locked={locked.has('autoDistillMaxSessions')} draft={d} set={set}
-          hint='每 tick 最多判定多少个最近会话（已判过的自动跳过；默认 5）。' />
+        <legend>沉淀行为</legend>
+        <p className='sc-legendsub'>{'体内沉淀（beta.21 起）：agent 在会话里亲手撰写技能——亲历会话的它是最好的作者。外部自动扫描已移除。'}</p>
         <Num title='体内反思提醒间隔' k='distillReminderTurns' unit='轮（0=关闭）' locked={locked.has('distillReminderTurns')} draft={d} set={set}
-          hint='每 N 个用户轮次提醒 agent 一次「有没有值得沉淀的」——体内时机补外部裁判盲区；会话内沉淀过的会话自动管道会跳过，不重复处理。默认 10。' />
+          hint='每 N 个用户轮次提醒 agent 一次「有没有值得沉淀的」——没有就忽略，防凑数。默认 10。' />
+        <div className='sc-row'><Name title='索引富化' k='enrichTriggers' /><div className='sc-field'>
+          <select value={String(d.enrichTriggers ?? true)} disabled={locked.has('enrichTriggers')} onChange={e => set('enrichTriggers', e.target.value === 'true')}>
+            <option value='true'>{'开启 — 沉淀时生成「用户可能的说法」注入正文（推荐）'}</option>
+            <option value='false'>{'关闭 — 正文保持 agent 原文'}</option>
+          </select>
+          <Hint>{'BM25 靠词汇重叠：用户说「图会动」检索不到「视觉测量」。富化让沉淀模型生成 8-12 条换皮说法写进正文，检索召回面实质扩大；零运行时成本，无 embedding 服务的机器同等受益。每次沉淀多花一次模型调用。'}</Hint>
+        </div></div>
       </fieldset>
       <fieldset>
         <legend>会话沉淀</legend>

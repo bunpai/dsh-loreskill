@@ -18,7 +18,6 @@ import { createLoreskillTool } from './tool.js'
 import { ConfigSchema } from './schema.js'
 import { wireApi } from './api.js'
 import { composeConfig, readUserConfigSync, userConfigPath } from './user-config.js'
-import { candidateOp, loadAutoState, markSessionDistilled, runAutoTick, submitSession, type AutoDeps } from './autodistill.js'
 import { callChat, readLoreskillLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile, markPluginInstance } from './log.js'
 import { createRecallTracker, wireDistillReminder, wireRecall } from './recall.js'
@@ -88,35 +87,12 @@ export function apply(ctx: Context, patchConfig: Config) {
     return undefined
   }
 
-  // 自动沉淀：状态文件放用户层配置旁；interval 变了重排定时器。
-  const autoDeps: AutoDeps = {
-    getConfig: () => state.config,
-    repo,
-    stateFile: path.join(path.dirname(userConfigPath()), 'auto-distill.json'),
-    resolveChat,
-  }
-  let autoTimer: ReturnType<typeof setInterval> | undefined
-  const rescheduleAuto = () => {
-    if (autoTimer !== undefined) { clearInterval(autoTimer); autoTimer = undefined }
-    const ms = state.config.autoDistillIntervalMs
-    if (ms > 0) autoTimer = setInterval(() => {
-      void runAutoTick(autoDeps).catch(e => logEvent('error', 'auto.tick.crash', { error: String(e) }))
-    }, ms)
-  }
-  rescheduleAuto()
-
   const api = wireApi(ctx, {
     version: pluginVersion(),
     getConfig: () => state.config,
     getUser: () => state.user,
     locked,
     repo,
-    auto: {
-      state: () => loadAutoState(autoDeps.stateFile),
-      tick: (force?: boolean) => runAutoTick(autoDeps, { force }),
-      candidateOp: (op, sessionId, name) => candidateOp(autoDeps, op, sessionId, name),
-      submit: (sessionSel, name) => submitSession(autoDeps, sessionSel, name),
-    },
     /** 稀疏化：只保留与「默认+patch」基线不同的键——避免全量快照吞掉未来 patch 更新（顾问审核修正版） */
     sparseUser: (user: Partial<Config>) => {
       const baseline = composeConfig({} as Partial<Config>, patch)
@@ -130,18 +106,11 @@ export function apply(ctx: Context, patchConfig: Config) {
       state.user = next
       state.config = composeConfig(next, patch)
       repo.configure(state.config.repoDir, state.config.rescanIntervalMs)
-      rescheduleAuto()
-      logEvent('info', 'config.apply', { keys: Object.keys(next).join(','), retrieval: state.config.retrieval, autoDistillIntervalMs: state.config.autoDistillIntervalMs })
+      logEvent('info', 'config.apply', { keys: Object.keys(next).join(','), retrieval: state.config.retrieval })
     },
   })
   const recallTracker = createRecallTracker()
-  // 体内沉淀协调（beta.18）：distill/save 成功后把会话标进 auto-distill processed——
-  // 用户拍板规则「会话里沉淀了，自动就不用沉淀了」。异步无等待：标记失败只是
-  // auto-distill 多扫一遍，不值得阻塞工具返回。
-  const onDistilled = (sessionId: string, name?: string, size?: number): void => {
-    void markSessionDistilled(autoDeps.stateFile, sessionId, { ...(name ? { name } : {}), ...(size !== undefined ? { size } : {}) }).catch(() => undefined)
-  }
-  const disposeTool = ctx.tools.register(createLoreskillTool(repo, () => state.config, resolveChat, recallTracker, onDistilled))
+  const disposeTool = ctx.tools.register(createLoreskillTool(repo, () => state.config, resolveChat, recallTracker))
   // 子代理门控（recall 与 reminder 共享）：可见工具集没有 loreskill 的 agent
   // （restricted spawn/fork）不注——指针无法兑现就是垃圾。scope key 即 agent 对象本身
   // （agent-loop createScope(loopCtx, this)），tools.get 与 presentation/dispatch
@@ -195,7 +164,7 @@ export function apply(ctx: Context, patchConfig: Config) {
   }
 
   const sectionText = (): string => {
-    const head = '## LoreSkill shared skill repo\n\n- Additional skills live in a LoreSkill shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the loreskill tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body) to distill a conversation into a draft skill; distill (name, optional session/instruction) to auto-draft via the configured distill model when available; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.'
+    const head = '## LoreSkill shared skill repo\n\n- Additional skills live in a LoreSkill shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the loreskill tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body, optional cli) to write a skill yourself — you lived the session so you are the best author; distill (name, optional session/instruction) to auto-draft via the configured distill model, only for long past sessions you did not live; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.'
     const cap = state.config.promptIndexMaxSkills
     if (cap <= 0 || promptEntries.length === 0) {
       return head + '\n- BEFORE answering how-to/experience/套路-style questions or starting non-trivial work, run loreskill action=search with the task keywords: distilled skills hold proven know-how that beats re-deriving it.'
@@ -234,13 +203,10 @@ export function apply(ctx: Context, patchConfig: Config) {
     retrieval: state.config.retrieval,
     topK: state.config.topK,
     distill: state.config.distillProvider !== '' ? state.config.distillProvider + '/' + state.config.distillModel : '(fallback config.yaml)',
-    autoDistillIntervalMs: state.config.autoDistillIntervalMs,
-    autoDistillMode: state.config.autoDistillMode,
     logFile: logFile(),
   })
   console.info('[dsh-loreskill] loaded（api: ' + (api.mounted ? 'mounted' : 'pending') + '）')
   return () => {
-    if (autoTimer !== undefined) clearInterval(autoTimer)
     clearInterval(indexTimer)
     disposeTool()
     disposeRecall()
