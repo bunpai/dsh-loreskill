@@ -12,7 +12,7 @@ import path from 'node:path'
 import type { Config } from './config.js'
 import type { SkillRepo } from './repo.js'
 import { listSessions, resolveSession, transcript } from './session.js'
-import { callDistillModel, saveSkill, type ChatFn } from './distill.js'
+import { distillAndSave, type ChatFn } from './distill.js'
 import { gitAutoCommit } from './gitops.js'
 import { logEvent } from './log.js'
 
@@ -154,20 +154,26 @@ export async function runAutoTick(deps: AutoDeps, opts?: { force?: boolean }): P
             state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'skip', name: judge.name, detail: '同名技能已存在' }
             pushEvent(state, { at: now, sessionId: s.id, verdict: 'skip', name: judge.name, detail: '同名技能已存在' })
           } else if (config.autoDistillMode === 'auto') {
-            const body = await callDistillModel(resolved.chat, t.text, judge.name)
-            const r = await saveSkill(deps.repo, config.repoDir, judge.name, body, {
-              ...(judge.scope !== '' ? { scope: judge.scope } : {}),
-              ...(s.cwd !== '' ? { workspace: s.cwd, originWorkspace: s.cwd } : {}),
+            const outcome = await distillAndSave({
+              chat: resolved.chat, transcriptText: t.text, name: judge.name,
+              repo: deps.repo, repoDir: config.repoDir, config,
+              saveOpts: {
+                ...(judge.scope !== '' ? { scope: judge.scope } : {}),
+                ...(s.cwd !== '' ? { workspace: s.cwd, originWorkspace: s.cwd } : {}),
+              },
             })
+            const r = outcome.save
             if (!r.ok) throw new Error(r.message)
             deps.repo.invalidate()
             if (config.gitCommit && r.path) {
               const dir = path.dirname(r.path)
-              const note = await gitAutoCommit(dir, 'skillclaw: auto-distill ' + judge.name, [dir])
+              const note = await gitAutoCommit(dir, 'skillclaw: auto-distill ' + outcome.finalName, [dir])
               if (!/^已提交/.test(note)) logEvent('debug', 'git.skip', { reason: note.slice(0, 120) })
             }
-            state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'saved', name: judge.name, detail: judge.reason }
-            pushEvent(state, { at: now, sessionId: s.id, verdict: 'saved', name: judge.name, detail: judge.reason })
+            const mergeDetail = outcome.merged !== undefined ? '碎片并入「' + outcome.merged.into + '」（' + outcome.merged.method + ' ' + outcome.merged.similarity.toFixed(2) + '）；' : ''
+            if (outcome.merged !== undefined) logEvent('info', 'dedupe.merged', { into: outcome.merged.into, similarity: outcome.merged.similarity, method: outcome.merged.method, source: 'auto', sessionId: s.id.slice(0, 24) })
+            state.processed[s.id] = { at: now, sessionId: s.id, size: s.bytes, ts: Date.now(), verdict: 'saved', name: outcome.finalName, detail: mergeDetail + judge.reason }
+            pushEvent(state, { at: now, sessionId: s.id, verdict: 'saved', name: outcome.finalName, detail: mergeDetail + judge.reason })
           } else {
             state.candidates.unshift({ sessionId: s.id, name: judge.name, reason: judge.reason, at: now, ...(judge.scope !== '' ? { scope: judge.scope } : {}), ...(s.cwd !== '' ? { workspace: s.cwd } : {}) })
             if (state.candidates.length > 50) state.candidates.length = 50
@@ -217,23 +223,28 @@ export async function candidateOp(deps: AutoDeps, op: 'approve' | 'dismiss', ses
   const sess = await resolveSession(config.sessionsDir, cand.sessionId)
   if (sess === undefined) return { ok: false, message: '会话文件找不到了：' + cand.sessionId }
   const t = await transcript(sess.file, config.maxTranscriptChars)
-  const body = await callDistillModel(resolved.chat, t.text, cand.name)
-  const r = await saveSkill(deps.repo, config.repoDir, cand.name, body, {
-    ...(cand.scope ? { scope: cand.scope } : {}),
-    ...(cand.workspace ? { workspace: cand.workspace, originWorkspace: cand.workspace } : {}),
+  const outcome = await distillAndSave({
+    chat: resolved.chat, transcriptText: t.text, name: cand.name,
+    repo: deps.repo, repoDir: config.repoDir, config,
+    saveOpts: {
+      ...(cand.scope ? { scope: cand.scope } : {}),
+      ...(cand.workspace ? { workspace: cand.workspace, originWorkspace: cand.workspace } : {}),
+    },
   })
+  const r = outcome.save
   if (!r.ok) return { ok: false, message: r.message }
   deps.repo.invalidate()
+  if (outcome.merged !== undefined) logEvent('info', 'dedupe.merged', { into: outcome.merged.into, similarity: outcome.merged.similarity, method: outcome.merged.method, source: 'approve', sessionId: cand.sessionId.slice(0, 24) })
   if (config.gitCommit && r.path) {
     const dir = path.dirname(r.path)
-    await gitAutoCommit(dir, 'skillclaw: approve ' + cand.name, [dir])
+    await gitAutoCommit(dir, 'skillclaw: approve ' + outcome.finalName, [dir])
   }
   state.candidates.splice(idx, 1)
-  state.processed[cand.sessionId] = { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' }
-  pushEvent(state, { at: now, sessionId: cand.sessionId, verdict: 'saved', name: cand.name, detail: '候选采纳' })
+  state.processed[cand.sessionId] = { at: now, sessionId: cand.sessionId, verdict: 'saved', name: outcome.finalName, detail: outcome.merged !== undefined ? '候选采纳，碎片并入「' + outcome.merged.into + '」' : '候选采纳' }
+  pushEvent(state, { at: now, sessionId: cand.sessionId, verdict: 'saved', name: outcome.finalName, detail: outcome.merged !== undefined ? '候选采纳，碎片并入「' + outcome.merged.into + '」' : '候选采纳' })
   await saveAutoState(deps.stateFile, state)
   logEvent('info', 'auto.candidate', { op: 'approve', name: cand.name, sessionId: cand.sessionId.slice(0, 24) })
-  return { ok: true, message: '已采纳并入仓：' + (r.path ?? cand.name) }
+  return { ok: true, message: (outcome.merged !== undefined ? '同主题碎片已合并进「' + outcome.merged.into + '」（' + outcome.merged.method + ' ' + outcome.merged.similarity.toFixed(2) + '）。' : '') + '已采纳并入仓：' + (r.path ?? outcome.finalName) }
 }
 
 /** 会话内一键提交：跳过 should 判定，judge 只用来起名（可选 name 覆盖）。 */
@@ -251,22 +262,25 @@ export async function submitSession(deps: AutoDeps, sessionSel: string, nameOpt?
     name = /^[a-z0-9][a-z0-9-]{0,63}$/.test(suggested) ? suggested : ''
   }
   if (name === '') return { ok: false, message: '自动起名失败，请显式给 name。' }
-  const body = await callDistillModel(resolved.chat, t.text, name)
-  const r = await saveSkill(deps.repo, config.repoDir, name, body, {
-    ...(sess.cwd !== '' ? { originWorkspace: sess.cwd } : {}),
+  const outcome = await distillAndSave({
+    chat: resolved.chat, transcriptText: t.text, name,
+    repo: deps.repo, repoDir: config.repoDir, config,
+    saveOpts: { ...(sess.cwd !== '' ? { originWorkspace: sess.cwd } : {}) },
   })
+  const r = outcome.save
   if (!r.ok) return { ok: false, message: r.message }
   deps.repo.invalidate()
   if (config.gitCommit && r.path) {
     const dir = path.dirname(r.path)
-    await gitAutoCommit(dir, 'skillclaw: submit ' + name, [dir])
+    await gitAutoCommit(dir, 'skillclaw: submit ' + outcome.finalName, [dir])
   }
   const state = await loadAutoState(deps.stateFile)
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
-  state.processed[sess.id] = { at: now, sessionId: sess.id, verdict: 'submitted', name, detail: '会话内提交' }
+  state.processed[sess.id] = { at: now, sessionId: sess.id, verdict: 'submitted', name: outcome.finalName, detail: outcome.merged !== undefined ? '会话内提交，碎片并入「' + outcome.merged.into + '」' : '会话内提交' }
   state.candidates = state.candidates.filter(c => c.sessionId !== sess.id)
-  pushEvent(state, { at: now, sessionId: sess.id, verdict: 'submitted', name, detail: '会话内提交' })
+  pushEvent(state, { at: now, sessionId: sess.id, verdict: 'submitted', name: outcome.finalName, detail: outcome.merged !== undefined ? '会话内提交，碎片并入「' + outcome.merged.into + '」' : '会话内提交' })
   await saveAutoState(deps.stateFile, state)
   logEvent('info', 'auto.submit', { name, sessionId: sess.id.slice(0, 24), events: t.events })
-  return { ok: true, message: '已沉淀 ' + name + ' → ' + (r.path ?? ''), name, path: r.path }
+  if (outcome.merged !== undefined) logEvent('info', 'dedupe.merged', { into: outcome.merged.into, similarity: outcome.merged.similarity, method: outcome.merged.method, source: 'submit', sessionId: sess.id.slice(0, 24) })
+  return { ok: true, message: (outcome.merged !== undefined ? '同主题碎片已合并进「' + outcome.merged.into + '」（' + outcome.merged.method + ' ' + outcome.merged.similarity.toFixed(2) + '）。' : '') + '已沉淀 ' + outcome.finalName + ' → ' + (r.path ?? ''), name: outcome.finalName, path: r.path }
 }

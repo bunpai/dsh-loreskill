@@ -39,7 +39,7 @@ function tokenize(q: string): string[] {
 }
 
 /** BM25 用：英文/数字词 + CJK 单字 + CJK bigram，保留重复（算 tf） */
-function tokenizeBM25(text: string): string[] {
+export function tokenizeBM25(text: string): string[] {
   const out: string[] = []
   const lower = text.toLowerCase()
   const re = /[a-z0-9_]+|[\u4e00-\u9fff]+/g
@@ -148,7 +148,7 @@ function keywordRank(entries: SkillEntry[], query: string, config: Config): Scor
 
 // ── embedding ────────────────────────────────────────
 
-function cosine(a: number[], b: number[]): number {
+export function cosine(a: number[], b: number[]): number {
   let dot = 0, na = 0, nb = 0
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
   return na > 0 && nb > 0 ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0
@@ -156,7 +156,7 @@ function cosine(a: number[], b: number[]): number {
 
 interface EmbCache { model: string; items: Record<string, number[]> }
 
-async function embedBatch(config: Config, texts: string[]): Promise<number[][]> {
+export async function embedBatch(config: Config, texts: string[]): Promise<number[][]> {
   const base = config.embeddingBaseURL.replace(/\/+$/, '')
   const url = base.endsWith('/embeddings') ? base : base + '/embeddings'
   const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -174,7 +174,7 @@ async function embedBatch(config: Config, texts: string[]): Promise<number[][]> 
 }
 
 /** embedding 文档向量（带磁盘缓存），返回与 entries 同序 */
-async function embedDocs(entries: SkillEntry[], config: Config): Promise<number[][]> {
+export async function embedDocs(entries: SkillEntry[], config: Config): Promise<number[][]> {
   const root = expandHome(config.repoDir)
   const cachePath = path.join(root, EMB_CACHE_FILE)
   let cache: EmbCache = { model: config.embeddingModel, items: {} }

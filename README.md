@@ -120,6 +120,26 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 
 **从 beta.9 及更早升级**：若你的用户层设置（设置页保存过）里显式存了 `repoDir`，用户层优先——行为不变、不会失联；想迁到新仓：把旧仓里的技能目录拷进新仓（或直接在设置页把 repoDir 改成新路径），旧仓原样保留不影响。
 
+## 碎片合并（beta.12 起）
+
+沉淀入库前先查重：新成稿与仓里既有技能算相似度，**同主题但不同名**的碎片不再新建，而是 LLM 合并两版正文后并入既有技能（旧版自动归档 `versions/v<N+1>`，可回滚）。
+
+- **embedding 模式**（`retrieval=embedding`）：cosine 相似度 ≥ `dedupeThreshold`（默认 **0.80**）判碎片。阈值来自双模型实测校准：
+
+  | 文本对 | 0.6B | VL-2B |
+  | --- | --- | --- |
+  | 同主题换皮表述 | 0.816 | 0.855 |
+  | 真实碎片对（本会话仓实证） | 0.825 | 0.797 |
+  | 同领域但不同任务 | 0.718 | 0.763 |
+  | 完全无关 | 0.378 | 0.427 |
+
+  0.80 在两款模型上都收齐真碎片、且对最难负样本（同域不同任务）保留 0.04+ 余量。
+- **非 embedding 模式**：Jaccard token 重叠（name+description，阈值 0.5）兜底——保守设计，宁可漏判不可错并，只能抓措辞高度重合的碎片，抓不到换皮表述（要真语义判断请配 embedding）。
+- embedding 端点故障时静默回落 Jaccard（日志 `dedupe.embedding_failed`）；embedding 正常但无命中时**不再**回落（避免共享技术词汇误并）。
+- 合并保留被并入技能的管理键（`name`/`scope`/`workspace`/`originWorkspace`/`status` 以原值为准，LLM 成稿无权改）；「历史教训」小节强制取并集。
+- 精确同名不走合并——由 `overwrite=true` 或自动沉淀的 skip 逻辑处理。
+- 触发路径全覆盖：`distill` 工具动作、自动沉淀 auto 模式、候选 approve、会话内 submit；合并事件记日志 `dedupe.merged`（含相似度与方法）。
+
 ## 设置卡片（settings.section）
 
 设置弹窗左侧导航多一个 **SkillClaw** 页签，配置键分五组（技能仓/检索/沉淀模型[可选]/自动沉淀/会话沉淀）可直接编辑；沉淀模型是 `sessionController.modelCatalog()` 的下拉（optgroup=provider），与主会话/顾问插件同一份目录。每项白话标题 + key 名 + 一行效果说明；embedding 三个字段仅在 retrieval=embedding 时展开。

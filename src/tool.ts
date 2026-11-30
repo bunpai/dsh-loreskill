@@ -13,7 +13,7 @@ import { SkillRepo, expandHome } from './repo.js'
 import { search } from './search.js'
 import { recordInjection } from './stats.js'
 import { listSessions, resolveSession, transcript } from './session.js'
-import { callDistillModel, crystallize, saveSkill, scopeSkill, type ChatFn } from './distill.js'
+import { crystallize, distillAndSave, saveSkill, scopeSkill, type ChatFn } from './distill.js'
 import { gitAutoCommit } from './gitops.js'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'
@@ -244,20 +244,28 @@ async function executeAction(args: Args, repo: SkillRepo, getConfig: () => Confi
     if (!sess) return { ok: false, action, errorMessage: '找不到会话 "' + sel + '"：先 action=sessions 列最近会话。' }
     try {
       const t = await transcript(sess.file, config.maxTranscriptChars)
-      const drafted = await callDistillModel(resolved.chat, t.text, name, args.instruction)
-      const r = await saveSkill(repo, config.repoDir, name, drafted, {
-        overwrite: args.overwrite === true,
-        ...(args.scope ? { scope: args.scope } : {}),
-        ...(args.workspace ?? args.cwd ? { workspace: (args.workspace ?? args.cwd) ?? '' } : {}),
-        ...(args.cwd ? { originWorkspace: args.cwd } : {}),
+      const outcome = await distillAndSave({
+        chat: resolved.chat, transcriptText: t.text, name, instruction: args.instruction,
+        repo, repoDir: config.repoDir, config,
+        saveOpts: {
+          overwrite: args.overwrite === true,
+          ...(args.scope ? { scope: args.scope } : {}),
+          ...(args.workspace ?? args.cwd ? { workspace: (args.workspace ?? args.cwd) ?? '' } : {}),
+          ...(args.cwd ? { originWorkspace: args.cwd } : {}),
+        },
       })
+      const r = outcome.save
+      const drafted = outcome.drafted
+      const mergeNote = outcome.merged !== undefined
+        ? '碎片合并：与既有技能「' + outcome.merged.into + '」同主题（' + outcome.merged.method + ' 相似度 ' + outcome.merged.similarity.toFixed(2) + '），已 LLM 合并两版正文并入该技能（旧版归档 versions/）。'
+        : ''
       let note = ''
       if (r.ok) {
         repo.invalidate()
-        if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: distill ' + name, config)
+        if (r.path) note = await commitAfter(config.repoDir, path.dirname(r.path), 'skillclaw: distill ' + outcome.finalName, config)
       }
       const text = r.ok
-        ? r.message + note + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
+        ? (mergeNote !== '' ? mergeNote + '\n' : '') + r.message + note + '（端点：' + source + '）\n\n模型成稿预览（前 1200 字符）：\n' + drafted.slice(0, 1200)
         : r.message + '\n\n（模型已返回草稿，可改用手动 save；草稿前 800 字符：\n' + drafted.slice(0, 800) + '）'
       return { ok: r.ok, action, text, ...(r.path ? { skillPath: r.path } : {}), ...(r.ok ? {} : { errorMessage: r.message }) }
     } catch (e) {

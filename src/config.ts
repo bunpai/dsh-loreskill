@@ -63,6 +63,9 @@ export interface Config {
   recallMinScore: number
   /** 单次最多召回几个技能（指针制成本低，但也别贪多）。默认 2 */
   recallMaxSkills: number
+  /** 碎片合并阈值：retrieval=embedding 时新技能与既有技能 cosine 相似度超过此值判为
+   *  同主题碎片，走 LLM 合并而不是新建。默认 0.80（双模型实测校准：同主题换皮 0.80-0.86 / 同域不同任务 0.72-0.76 / 无关 <0.5） */
+  dedupeThreshold: number
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -90,4 +93,5 @@ export const DEFAULT_CONFIG: Config = {
   recallInject: true,
   recallMinScore: 4,
   recallMaxSkills: 2,
+  dedupeThreshold: 0.80,
 }

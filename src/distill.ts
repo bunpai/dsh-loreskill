@@ -7,7 +7,9 @@
 
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expandHome, type SkillRepo, renameRetry, tmpName} from './repo.js'
+import { expandHome, parseFrontmatter, type SkillRepo, renameRetry, tmpName} from './repo.js'
+import type { Config } from './config.js'
+import { findSimilarSkill } from './dedupe.js'
 import { mutex } from './gitops.js'
 
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -288,6 +290,85 @@ export async function callDistillModel(
   const fenceEnd = /\n?```\s*$/
   return text.replace(fence, '').replace(fenceEnd, '').trim()
 }
+
+/**
+ * mergeSkillBodies —— LLM 合并同一主题技能的两版正文。
+ * 现有版可能融合了多次会话积累，直接覆盖会丢——合并取并集，冲突以更新更具体的为准。
+ */
+export async function mergeSkillBodies(chat: ChatFn, existingBody: string, newBody: string): Promise<string> {
+  const sys = [
+    '你是技能合并器。输入是同一主题技能的两个版本：【现有版】可能融合了多次会话的积累，【新版】来自最新一次会话。输出合并后的完整 SKILL.md。',
+    '规则：',
+    '- frontmatter 的 name 必须保持现有版的；description 以现有版为基础可微调得更准确，保留其「能力/问题类型在前、领域实例在后」的结构。',
+    '- 两版全部有效 know-how 取并集：步骤、命令、参数、坑——去重但不得删减任何一方独有的实操细节。',
+    '- 表述冲突时以更具体、更近期的为准。',
+    '- 「历史教训」小节必须取并集——每条教训都是真实纠正过的记录，一条都不能丢。',
+    '- 只输出合并后的 SKILL.md 全文（以 --- frontmatter 起头），不要任何前后缀解释或 markdown 围栏。',
+  ].join('\n')
+  const user = '【现有版】\n' + existingBody + '\n\n【新版】\n' + newBody
+  const text = await chat(sys, user)
+  const fence = /^```(?:markdown|md|yaml)?\s*\n?/
+  const fenceEnd = /\n?```\s*$/
+  return text.replace(fence, '').replace(fenceEnd, '').trim()
+}
+
+export interface DistillOutcome {
+  /** 最终落盘的技能名——merged 时=被并入的既有技能名，否则=请求的新名 */
+  finalName: string
+  /** 最终写入的正文（merged 时=合并版） */
+  drafted: string
+  merged?: { into: string; similarity: number; method: string }
+  save: { ok: boolean; message: string; path?: string }
+}
+
+/**
+ * distillAndSave —— 成稿 → 碎片检测 → （命中：LLM 合并并 overwrite 既有技能 / 未命中：新建）。
+ * 碎片合并只处理「不同名但同主题」；精确同名的处理权在调用方。
+ * 合并时保留被并入技能的 scope/workspace/originWorkspace/status 键（LLM 成稿不携带这些管理键）。
+ */
+export async function distillAndSave(deps: {
+  chat: ChatFn
+  transcriptText: string
+  name: string
+  instruction?: string
+  repo: SkillRepo
+  repoDir: string
+  config: Config
+  saveOpts?: SaveOpts
+}): Promise<DistillOutcome> {
+  const drafted = await callDistillModel(deps.chat, deps.transcriptText, deps.name, deps.instruction)
+  let desc = ''
+  try { desc = parseFrontmatter(drafted)?.description ?? '' } catch { desc = '' }
+  const entries = await deps.repo.list()
+  const similar = await findSimilarSkill(entries, deps.name + '\n' + desc, deps.config, deps.name)
+  if (similar !== undefined) {
+    const target = entries.find(e => e.name === similar.name)
+    if (target !== undefined) {
+      const existingRaw = await readFile(path.join(target.dir, 'SKILL.md'), 'utf8')
+      let merged = await mergeSkillBodies(deps.chat, existingRaw, drafted)
+      // 管理键以被并入技能原值为准——LLM 不知道也不该决定这些
+      const fm = parseFrontmatter(existingRaw)
+      const preserve: Record<string, string | null> = { name: similar.name }
+      if (fm !== null) {
+      if (fm.scope !== '') preserve.scope = fm.scope
+      if (fm.workspace !== '') preserve.workspace = fm.workspace
+      if (fm.originWorkspace !== '') preserve.originWorkspace = fm.originWorkspace
+      if (fm.status !== '') preserve.status = fm.status
+      }
+      if (Object.keys(preserve).length > 0) merged = setFrontmatterKeys(merged, preserve)
+      const r = await saveSkill(deps.repo, deps.repoDir, similar.name, merged, { overwrite: true })
+      return {
+        finalName: similar.name,
+        drafted: merged,
+        merged: { into: similar.name, similarity: similar.score, method: similar.method },
+        save: r,
+      }
+    }
+  }
+  const r = await saveSkill(deps.repo, deps.repoDir, deps.name, drafted, deps.saveOpts ?? {})
+  return { finalName: deps.name, drafted, save: r }
+}
+
 
 const CLI_SCAFFOLD = "#!/usr/bin/env python3\n\"\"\"<NAME> —— 固化 CLI。由 dsh-skillclaw crystallize 生成。\n\n把 skill 里稳定、可重复的命令固化成子命令；模型只需\n  python3 scripts/cli.py <subcommand> [args]\n调用，不再复述长命令。\n\"\"\"\nimport argparse\nimport sys\n\n\ndef cmd_example(args: argparse.Namespace) -> int:\n    \"\"\"示例子命令：替换成你的固化操作。\"\"\"\n    print(\"example subcommand, arg =\", args.arg)\n    return 0\n\n\ndef main() -> int:\n    p = argparse.ArgumentParser(prog=\"<NAME>\")\n    sub = p.add_subparsers(dest=\"cmd\", required=True)\n\n    s = sub.add_parser(\"example\", help=\"示例子命令\")\n    s.add_argument(\"arg\", nargs=\"?\", default=\"\")\n    s.set_defaults(func=cmd_example)\n\n    args = p.parse_args()\n    return args.func(args)\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
 

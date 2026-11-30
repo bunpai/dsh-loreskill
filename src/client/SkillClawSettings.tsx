@@ -183,6 +183,8 @@ export function SkillClawSettings() {
           <Txt title='API Key 环境变量' k='embeddingApiKeyEnv' locked={locked.has('embeddingApiKeyEnv')} draft={d} set={set}
             placeholder='OMLX_API_KEY'
             hint='读这个环境变量的值作为 Bearer key，不直接存密钥。' />
+          <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
+            hint='沉淀入库前与既有技能算余弦相似度，超过此值判为同主题碎片并合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。非 embedding 模式用 Jaccard 兜底（弱）。' />
         </>}
       </fieldset>
       <fieldset>

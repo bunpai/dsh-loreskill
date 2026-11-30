@@ -68,7 +68,7 @@ export async function renameRetry(tmp: string, target: string): Promise<void> {
 }
 
 /** YAML-lite frontmatter：--- 块内找 name:/description:，支持块标量首行 */
-function parseFrontmatter(raw: string): { name: string; description: string; status: string; scope: string; workspace: string; originWorkspace: string; bodyStart: number } | null {
+export function parseFrontmatter(raw: string): { name: string; description: string; status: string; scope: string; workspace: string; originWorkspace: string; bodyStart: number } | null {
   const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)
   if (!m) return null
   const fm = m[1]

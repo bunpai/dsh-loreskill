@@ -93,6 +93,7 @@ export function sanitizeUserConfig(raw: Record<string, unknown>, locked: Readonl
     recallInject: v => typeof v === 'boolean',
     recallMinScore: v => typeof v === 'number' && Number.isFinite(v) && v >= 0,
     recallMaxSkills: v => typeof v === 'number' && Number.isFinite(v) && v >= 1,
+    dedupeThreshold: v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
   }
   for (const [k, v] of Object.entries(raw)) {
     const key = k as keyof Config
