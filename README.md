@@ -34,7 +34,7 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 | action | 必填 | 说明 |
 |---|---|---|
 | `list` | — | 列出仓内全部技能（name + description + score 无） |
-| `search` | `query` | 按相关性排 top-k（`k` 参数，默认 topK=5）；keyword 或 embedding 模式 |
+| `search` | `query` | 按相关性排 top-k（`k` 参数，默认 topK=5）；bm25 或向量混合检索 |
 | `load` | `name` | 载入技能正文（`maxBodyChars` 截断）+ resources 清单，记一次 inject |
 | `sessions` | — | 列出 sessionsDir 下的会话（id/时间/cwd/preset/大小），时间倒序 |
 | `transcript` | `name` | 会话浓缩为 USER/ASSISTANT/CALLS/TOOL-ERR/TURN-END 摘要（`maxTranscriptChars` 截断）。`name` 接受：`last`、完整 id、裸 UUID、id 前缀 |
@@ -70,7 +70,7 @@ distill 时的碎片合并只管沉淀当下；历史存量（同一任务家族
     maxBodyChars: 12000
     maxTranscriptChars: 16000
     includeBodyInSearch: true                          # 词法检索是否计入正文
-    retrieval: bm25                                    # bm25(默认) | embedding | keyword(旧)
+    retrieval: localembedding                          # localembedding(默认) | embedding | bm25
     embeddingBaseURL: http://127.0.0.1:8999/v1         # 本地 omlx（OpenAI 兼容）
     embeddingModel: Qwen3-Embedding-0.6B-4bit-DWQ      # 4B 全量超 omlx 内存上限用量化版
     embeddingApiKeyEnv: OMLX_API_KEY                   # 读环境变量，不存明文（omlx key 在 ~/.omlx/settings.json）
@@ -107,7 +107,19 @@ distill 时的碎片合并只管沉淀当下；历史存量（同一任务家族
 
 ### embedding key 解析（beta.19 修复）
 
-embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyEnv` 命名的进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段。**Electron/桌面宿主进程通常没有那些环境变量——必须把 key 写进 credentials refs**（如 `OMLX_API_KEY`），否则每个 embedding 请求 401 并静默回落 bm25。回落现在会落 `search.embedding_failed` 日志（此前只在工具返回的 warning 字段里，日志完全无痕）。注意：主动召回（pre-step 注入）按设计**永远用 BM25**（毫秒级、无网络、不在关键路径上加 embedding 延迟）——embedding 只影响 `search` 动作与碎片去重。
+embedding 端点的 key 与沉淀模型走同一条解析链：`embeddingApiKeyEnv` 命名的进程环境变量 → `$DSH_HOME/.credentials.yaml` 的 `refs:` 段。**Electron/桌面宿主进程通常没有那些环境变量——必须把 key 写进 credentials refs**（如 `OMLX_API_KEY`），否则每个 embedding 请求 401 并静默回落 bm25。回落现在会落 `search.embedding_failed` 日志（此前只在工具返回的 warning 字段里，日志完全无痕）。注意：主动召回（pre-step 注入）在远端模式下有 4s 超时保护（关键路径不能挂死）——本地引擎 ~2ms 永远碰不到上限。
+
+### 检索配置面统一（beta.26）
+
+`retrieval` 三选一，选定的引擎**统一喂饱三个消费者**（search 排序 / 碎片查重 / 主动召回兜底）——不再有散落的独立开关：
+
+| 模式 | 引擎 | 适用 |
+|---|---|---|
+| `localembedding`（默认） | 内置打包 bge-small-zh（24MB，2ms，离线） | 所有机器的默认，Windows 无 omlx 也满配 |
+| `embedding` | 自配远端 OpenAI 兼容端点（omlx/vLLM） | 想用更大向量模型的进阶用户 |
+| `bm25` | 纯词汇 | 显式关闭全部语义能力 |
+
+**迁移注意**：旧配置 `retrieval=bm25` + `localEmbedding=true`（beta.25 前的默认组合）在 beta.26 后语义能力随 `bm25` 模式全关——想要语义请切换到 `localembedding`（新装用户默认即是）。旧 `localEmbedding` 布尔键与 `keyword` 模式值保留解析但不再生效（`keyword` 按 `bm25` 处理）。`embedding` 模式用户的远端配置行为不变。
 
 ### 体内沉淀反思提醒（beta.18 起）
 
@@ -166,7 +178,7 @@ beta.18 的「每 10 轮提醒一次」训练模型无视提醒（无活干也�
 
 沉淀入库前先查重：新成稿与仓里既有技能算相似度，**同主题但不同名**的碎片不再新建，而是 LLM 合并两版正文后并入既有技能（旧版自动归档 `versions/v<N+1>`，可回滚）。
 
-- **embedding 模式**（`retrieval=embedding`）：cosine 相似度 ≥ `dedupeThreshold`（默认 **0.80**）判碎片。阈值来自双模型实测校准：
+- **语义模式**（`retrieval=localembedding` 或 `embedding`）：cosine 相似度 ≥ `dedupeThreshold`（默认 **0.80**）判碎片。阈值来自双模型实测校准：
 
   | 文本对 | 0.6B | VL-2B |
   | --- | --- | --- |
@@ -176,8 +188,8 @@ beta.18 的「每 10 轮提醒一次」训练模型无视提醒（无活干也�
   | 完全无关 | 0.378 | 0.427 |
 
   0.80 在两款模型上都收齐真碎片、且对最难负样本（同域不同任务）保留 0.04+ 余量。
-- **非 embedding 模式**：Jaccard token 重叠（name+description，阈值 0.5）兜底——保守设计，宁可漏判不可错并，只能抓措辞高度重合的碎片，抓不到换皮表述（要真语义判断请配 embedding）。
-- embedding 端点故障时静默回落 Jaccard（日志 `dedupe.embedding_failed`）；embedding 正常但无命中时**不再**回落（避免共享技术词汇误并）。
+- **bm25 模式**：Jaccard token 重叠（name+description，阈值 0.5）兜底——保守设计，宁可漏判不可错并，只能抓措辞高度重合的碎片，抓不到换皮表述。
+- 语义引擎故障时静默回落 Jaccard（日志 `dedupe.embedding_failed`）；语义正常但无命中时**不再**回落（避免共享技术词汇误并）。
 - 合并保留被并入技能的管理键（`name`/`scope`/`workspace`/`originWorkspace`/`status` 以原值为准，LLM 成稿无权改）；「历史教训」小节强制取并集。
 - 精确同名不走合并——由 `overwrite=true` 或自动沉淀的 skip 逻辑处理。
 - 触发路径全覆盖：`distill` 工具动作、自动沉淀 auto 模式、候选 approve、会话内 submit；合并事件记日志 `dedupe.merged`（含相似度与方法）。
@@ -347,9 +359,9 @@ beta.22 时代这类命中靠机器噪音词汇偶然搭桥，beta.23 净化噪�
 - **跨平台统一**：Windows 机器没有 omlx 也能用语义召回（onnxruntime-node
   自带三平台 N-API 预编译二进制）
 
-**配置键**（检索 fieldset）：`localEmbedding`（默认开）、`localEmbeddingModel`、
-`localEmbeddingThreshold`（0.42）、`localEmbeddingMirror`（国内可填
-`https://hf-mirror.com/`）。
+**配置键**（检索 fieldset，beta.26 起由 `retrieval=localembedding` 统一驱动）：
+`localEmbeddingModel`、`localEmbeddingThreshold`（0.42）、`localEmbeddingMirror`
+（国内可填 `https://hf-mirror.com/`）。旧 `localEmbedding` 布尔键废弃不再读取。
 
 **成本**：依赖安装体积 287MB（onnxruntime-node 三平台二进制同包，一次性，
 pnpm store 跨项目去重）；加载后 RSS 约 200MB。不用向量就关掉开关，只占磁盘不占内存。

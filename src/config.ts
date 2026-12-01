@@ -30,7 +30,11 @@ export interface Config {
   topK: number
   maxBodyChars: number
   includeBodyInSearch: boolean
-  retrieval: 'bm25' | 'keyword' | 'embedding'
+  /** 检索引擎三选一（beta.26 统一配置面）：选哪个引擎就统一喂饱 search 排序 /
+   *  碎片查重 / 主动召回兜底三个消费者——不再有散落的独立开关。
+   *  'bm25' 纯词汇零依赖；'embedding' 远端 OpenAI 兼容端点（配 embedding* 三件套）；
+   *  'localembedding' 内置打包引擎（默认，零配置）。'keyword'  legacy 值按 bm25 处理。 */
+  retrieval: 'bm25' | 'keyword' | 'embedding' | 'localembedding'
   embeddingBaseURL: string
   embeddingModel: string
   embeddingApiKeyEnv: string
@@ -67,9 +71,8 @@ export interface Config {
   /** 碎片合并阈值：retrieval=embedding 时新技能与既有技能 cosine 相似度超过此值判为
    *  同主题碎片，走 LLM 合并而不是新建。默认 0.80（双模型实测校准：同主题换皮 0.80-0.86 / 同域不同任务 0.72-0.76 / 无关 <0.5） */
   dedupeThreshold: number
-  /** 内置本地向量引擎（transformers.js + 量化 ONNX，beta.24）：BM25 落空时用向量兜底召回——
-   *  解决口语化短消息的词汇鸿沟（「在测试环境下测试」BM25 0.5 分 vs cosine 0.54）。
-   *  首次启用后台下载 ~24MB 模型到 <DSH_HOME>/loreskill/models；加载失败静默回退纯 BM25。 */
+  /** 废弃（beta.26）：retrieval='localembedding' 即开内置引擎，retrieval='bm25' 即全关语义。
+   *  键保留只为向后兼容解析旧 settings.json——逻辑不再读取。 */
   localEmbedding: boolean
   /** 本地向量模型（HuggingFace id，需 transformers.js 兼容的量化 ONNX）。默认中文优化小模型 */
   localEmbeddingModel: string
@@ -86,7 +89,7 @@ export const DEFAULT_CONFIG: Config = {
   topK: 5,
   maxBodyChars: 12000,
   includeBodyInSearch: true,
-  retrieval: 'bm25',
+  retrieval: 'localembedding',
   embeddingBaseURL: 'http://127.0.0.1:8999/v1',
   embeddingModel: 'Qwen3-Embedding-0.6B-4bit-DWQ',
   embeddingApiKeyEnv: 'OMLX_API_KEY',

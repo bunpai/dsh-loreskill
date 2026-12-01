@@ -26,10 +26,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Config } from './config.js'
 import type { SkillRepo, SkillEntry } from './repo.js'
-import { rankBm25, cosine } from './search.js'
+import { rankBm25, cosine, embedDocs, resolveEmbedder } from './search.js'
 import { visibleByCwd } from './tool.js'
 import { logEvent } from './log.js'
-import { embedLocal, localEmbedStatus } from './local-embed.js'
 
 /** 最小结构契约——只对齐我们用到的字段，避免深依赖宿主类型版本。 */
 interface RecallUserMessage {
@@ -138,40 +137,39 @@ export interface RecallDeps {
   hasTool?: (agent: unknown) => boolean
 }
 
-/** 文档向量缓存键：内容变（编辑/合并）即失效重算——内存级缓存即可，
- *  bge-small 单条 ~2ms，仓规模（几十技能）全量重算也就几十毫秒。 */
-function vecKey(e: SkillEntry): string {
-  return e.name + '@' + Math.floor(e.mtimeMs)
-}
-
-/** embedding 兜底召回（beta.24）：BM25 全落空时的语义补刀。
+/** embedding 兜底召回（beta.26 引擎统一）：BM25 全落空时的语义补刀。
  *  词汇鸿沟实证：「在测试环境下测试」BM25 0.5 分（阈值 4 永远够不着），
  *  cosine 0.54——用户口语化短消息与技能名/描述的字面错位是 BM25 结构性盲区。
- *  只在 embedder ready 时用；任何一步失败返回空（= 纯 BM25 行为，不引入新故障面）。 */
+ *  引擎由 retrieval 模式统一选定（localembedding=内置 / embedding=远端），
+ *  文档向量与 search/dedupe 共享磁盘缓存（embedDocs 按模型键控）。
+ *  关键路径保护：pre-step 瀑布在等，整个语义调用 4s 封顶——远端端点挂死时
+ *  不能拖住用户消息进 LLM 的第一步（内置引擎 ~2ms 永远碰不到上限）。
+ *  任何失败返回空（= 纯 BM25 行为，不引入新故障面）。 */
 async function embeddingFallback(
   visible: SkillEntry[],
   queryText: string,
   config: Config,
-  cache: Map<string, number[]>,
 ): Promise<{ name: string; description: string; score: number }[]> {
   try {
-    if (localEmbedStatus().state !== 'ready') return []
-    const qv = await embedLocal(queryText)
-    if (qv === undefined) return []
-    const vecs: (number[] | undefined)[] = visible.map(e => cache.get(vecKey(e)))
-    for (let i = 0; i < visible.length; i++) {
-      if (vecs[i] !== undefined) continue
-      const v = await embedLocal(visible[i].name + '\n' + visible[i].description)
-      if (v !== undefined) { cache.set(vecKey(visible[i]), v); vecs[i] = v }
-    }
-    const out: { name: string; description: string; score: number }[] = []
-    for (let i = 0; i < visible.length; i++) {
-      const v = vecs[i]
-      if (v === undefined || v.length !== qv.length) continue
-      const score = cosine(qv, v)
-      if (score >= config.localEmbeddingThreshold) out.push({ name: visible[i].name, description: visible[i].description, score })
-    }
-    return out.sort((a, b) => b.score - a.score)
+    const emb = await resolveEmbedder(config)
+    if (emb === undefined) return []
+    type Hit = { name: string; description: string; score: number }
+    const work = (async (): Promise<Hit[]> => {
+      const [qv] = await emb.embed([queryText])
+      if (qv === undefined || qv.length === 0) return []
+      const docVecs = await embedDocs(visible, config, emb.model, emb.embed)
+      const out: Hit[] = []
+      for (let i = 0; i < visible.length; i++) {
+        const v = docVecs[i]
+        if (v === undefined || v.length !== qv.length) continue
+        const score = cosine(qv, v)
+        if (score >= config.localEmbeddingThreshold) out.push({ name: visible[i].name, description: visible[i].description, score })
+      }
+      return out.sort((a, b) => b.score - a.score)
+    })().catch(() => [] as Hit[])
+    // 4s 封顶的竞速；输家 promise 已内挂 catch，不会 unhandled rejection
+    const timeout = new Promise<Hit[]>(res => setTimeout(() => res([]), 4000))
+    return await Promise.race([work, timeout])
   } catch { return [] }
 }
 
@@ -182,8 +180,6 @@ async function embeddingFallback(
 export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
   // WeakMap：agent 销毁后 cooldown 表随之回收，不泄漏
   const cooldowns = new WeakMap<object, Map<string, number>>()
-  // 文档向量内存缓存（embedding 兜底用）——内容键控，编辑即失效
-  const docVecCache = new Map<string, number[]>()
   // recall.skip 每个 agent 只记一次——restricted 子代理每个 step 都触发钩子，防刷屏
   const skipLogged = new WeakSet<object>()
 
@@ -247,8 +243,8 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
       let hits = collapseAndCap(ranked.filter(s => s.score >= config.recallMinScore))
       // embedding 兜底（beta.24）：BM25 全落空时语义补刀——本地引擎热推理 ~2ms，
       // 无网络无服务依赖；未就绪/失败返回空 = 纯 BM25 行为
-      if (hits.length === 0 && config.localEmbedding) {
-        const embHits = await embeddingFallback(visible, queryText, config, docVecCache)
+      if (hits.length === 0 && (config.retrieval === 'localembedding' || config.retrieval === 'embedding')) {
+        const embHits = await embeddingFallback(visible, queryText, config)
         if (embHits.length > 0) {
           method = 'embed'
           hits = collapseAndCap(embHits)

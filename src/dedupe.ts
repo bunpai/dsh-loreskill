@@ -1,19 +1,17 @@
 /**
  * dedupe —— 碎片检测：distill/save 入库前，判新技能是否与现有技能本质重复。
  *
- * 两条路径（用户决策：embedding 场景用向量，没选想替代方案）：
- * - retrieval='embedding' 且端点模型都配了 → cosine 相似度，阈值 dedupeThreshold（默认 0.85）。
- *   embedding 调用失败静默回落 jaccard。
- * - 否则 → Jaccard token 重叠（name+description，tokenizeBM25 同款分词），固定阈值 0.5：
- *   保守设计，宁可漏判不可错并——只能抓到措辞高度重合的碎片，抓不到换皮表述，
- *   这是已知且接受的局限（要真语义判断就配 embedding）。
+ * 引擎统一（beta.26）：retrieval 模式选定的语义引擎（内置 localembedding 或远端
+ * embedding）做 cosine 查重，阈值 dedupeThreshold（默认 0.80）；bm25 模式走
+ * Jaccard token 重叠（name+description，tokenizeBM25 同款分词），固定阈值 0.5。
+ * 语义判定无果不回落 jaccard（防误并），引擎故障才回落。
  *
  * 命中后的合并动作不在本模块——调用方决定（LLM 合并正文 + overwrite）。
  */
 
 import type { Config } from './config.js'
 import type { SkillEntry } from './repo.js'
-import { cosine, embedBatch, embedDocs, tokenizeBM25 } from './search.js'
+import { cosine, embedDocs, resolveEmbedder, tokenizeBM25 } from './search.js'
 import { logEvent } from './log.js'
 
 export interface SimilarMatch {
@@ -46,19 +44,18 @@ export function findSimilarJaccard(entries: SkillEntry[], candidateText: string,
   return best
 }
 
-/**
- * 找与新技能最相似的现有技能。candidateText = 名+描述（与 embedDocs 文档形状一致）。
- * excludeName：精确同名由调用方的重名逻辑处理，这里排除防双重命中。
- * 任何 embedding 故障静默回落 jaccard，绝不 throw。
- */
 export async function findSimilarSkill(entries: SkillEntry[], candidateText: string, config: Config, excludeName?: string): Promise<SimilarMatch | undefined> {
   try {
-    if (config.retrieval === 'embedding' && config.embeddingBaseURL !== '' && config.embeddingModel !== '') {
+    // 引擎统一（beta.26）：retrieval 模式选定的引擎（内置或远端）做语义查重；
+    // bm25 模式走 Jaccard。语义判定无果就是不果——不回落，避免 jaccard 误并；
+    // 引擎炸了才回落。
+    const emb = await resolveEmbedder(config)
+    if (emb !== undefined) {
       try {
         const pool = entries.filter(e => excludeName === undefined || e.name !== excludeName)
         if (pool.length === 0) return undefined
-        const [candVec] = await embedBatch(config, [candidateText])
-        const docVecs = await embedDocs(pool, config)
+        const [candVec] = await emb.embed([candidateText])
+        const docVecs = await embedDocs(pool, config, emb.model, emb.embed)
         let best: SimilarMatch | undefined
         pool.forEach((e, i) => {
           if (docVecs[i].length === 0) return
@@ -68,10 +65,9 @@ export async function findSimilarSkill(entries: SkillEntry[], candidateText: str
           }
         })
         if (best !== undefined) return best
-        return undefined  // embedding 判定无果就是不果——不再回落，避免 jaccard 在 embedding 模式下误并
+        return undefined
       } catch (err) {
         logEvent('warn', 'dedupe.embedding_failed', { error: err instanceof Error ? err.message : String(err) })
-        // 端点炸了才回落 jaccard
       }
     }
     return findSimilarJaccard(entries, candidateText, excludeName)

@@ -5,7 +5,7 @@
  *   GET  ?view=settings → { config（生效值）, user（用户层）, locked（组合层锁）, file }
  *   POST {config}       → 白名单校验 → 写用户层 → 活应用（repo.configure 换根）
  * 文案原则：白话标题 + 一行效果说明 + 单位/默认值标注；embedding 字段仅在
- * retrieval=embedding 时展开。
+ * retrieval 三选一（localembedding 默认/embedding 远端/bm25 纯词汇），模式字段条件展开。
  */
 import { useEffect, useState } from 'react'
 
@@ -133,7 +133,7 @@ export function LoreSkillSettings() {
   if (payload === undefined || draft === undefined) return <section className='sc-settings'><style>{styles}</style><h2>LoreSkill</h2><p>加载中…</p></section>
 
   const d = draft
-  const retrieval = String(d.retrieval ?? 'bm25')
+  const retrieval = String(d.retrieval ?? 'localembedding')
   return <section className='sc-settings'><style>{styles}</style>
     <h2>LoreSkill</h2>
     <p>把 LoreSkill 共享技能仓接进 DSH：主 agent 用 loreskill 工具按需检索/加载技能，加载次数回写遥测，会话可沉淀为新技能并固化成 CLI。</p>
@@ -162,14 +162,14 @@ export function LoreSkillSettings() {
       </fieldset>
       <fieldset>
         <legend>检索</legend>
-        <p className='sc-legendsub'>search 动作如何给技能排序。</p>
+        <p className='sc-legendsub'>选定一个语义引擎，统一喂饱 search 排序 / 碎片查重 / 主动召回兜底——不用分别配置。</p>
         <div className='sc-row'><Name title='检索模式' k='retrieval' /><div className='sc-field'>
           <select value={retrieval} disabled={locked.has('retrieval')} onChange={e => set('retrieval', e.target.value)}>
-            <option value='bm25'>{'bm25（推荐）— 本地词频排序，零依赖'}</option>
-            <option value='embedding'>{'embedding — 向量混合检索，语义召回更准'}</option>
-            <option value='keyword'>{'keyword — 旧版简单匹配（调试用）'}</option>
+            <option value='localembedding'>{'localembedding（默认）— 内置向量引擎，零配置离线可用'}</option>
+            <option value='embedding'>{'embedding — 自配远端向量服务（omlx 等，可用更大模型）'}</option>
+            <option value='bm25'>{'bm25 — 纯词汇匹配，关闭全部语义能力'}</option>
           </select>
-          <Hint>{'embedding 模式需要一个 OpenAI 兼容向量服务（omlx、vLLM、DeepSeek、OpenAI 等任意 /v1/embeddings 端点），不可用时自动回落 bm25。'}</Hint>
+          <Hint>{'内置引擎已打包进插件（bge-small-zh 中文优化 24MB，热推理约 2ms）；远端模式需要 OpenAI 兼容 /v1/embeddings 端点。引擎不可用时自动回落 bm25。'}</Hint>
         </div></div>
         <Chk title='正文参与检索' k='includeBodyInSearch' locked={locked.has('includeBodyInSearch')} draft={d} set={set}
           hint='搜索时 SKILL.md 正文也计入打分；关掉只看名称+描述，更快但召回窄。' />
@@ -183,21 +183,20 @@ export function LoreSkillSettings() {
           <Txt title='API Key 环境变量' k='embeddingApiKeyEnv' locked={locked.has('embeddingApiKeyEnv')} draft={d} set={set}
             placeholder='OMLX_API_KEY'
             hint='读这个环境变量的值作为 Bearer key，不直接存密钥。' />
-          <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
-            hint='沉淀入库前与既有技能算余弦相似度，超过此值判为同主题碎片并合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。非 embedding 模式用 Jaccard 兜底（弱）。' />
         </>}
-        <Chk title='本地向量召回兜底' k='localEmbedding' locked={locked.has('localEmbedding')} draft={d} set={set}
-          hint='BM25 检索落空时用内置的小向量模型（transformers.js，完全本地无服务依赖）按语义补召回——中文口语与英文技能名之间的词汇鸿沟主要靠它跨。首次启用下载约 24MB 模型到插件自留地，热推理约 2ms。关闭则召回永远纯 BM25。' />
-        {Boolean(d.localEmbedding) && <>
+        {retrieval === 'localembedding' && <>
           <Txt title='本地向量模型' k='localEmbeddingModel' locked={locked.has('localEmbeddingModel')} draft={d} set={set}
             placeholder='Xenova/bge-small-zh-v1.5'
-            hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数。' />
+            hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数，已随插件打包。' />
           <Num title='向量召回阈值' k='localEmbeddingThreshold' unit='cos' locked={locked.has('localEmbeddingThreshold')} draft={d} set={set}
             hint='语义召回的最低余弦相似度（默认 0.42；实测真命中 0.49-0.54，无关噪音 0.31-0.36）。调高更保守少注入，调低更灵敏。' />
           <Txt title='模型下载镜像' k='localEmbeddingMirror' locked={locked.has('localEmbeddingMirror')} draft={d} set={set}
             placeholder='https://hf-mirror.com/'
-            hint='可选——HuggingFace 镜像根地址（国内直连困难时填 https://hf-mirror.com/），留空用官方源。' />
+            hint='可选——仅在自定义模型需要下载时生效（国内直连困难时填 https://hf-mirror.com/），留空用官方源。内置默认模型无需下载。' />
         </>}
+        {retrieval !== 'bm25' &&
+          <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
+            hint='沉淀入库前与既有技能算余弦相似度，超过此值判为同主题碎片并合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。bm25 模式无语义，用 Jaccard 兜底（弱）。' />}
       </fieldset>
       <fieldset>
         <legend>主动召回</legend>

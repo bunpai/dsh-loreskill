@@ -75,7 +75,7 @@ export function sanitizeUserConfig(raw: Record<string, unknown>, locked: Readonl
     topK: v => typeof v === 'number' && Number.isFinite(v) && v >= 1,
     maxBodyChars: v => typeof v === 'number' && Number.isFinite(v) && v >= 0,
     includeBodyInSearch: v => typeof v === 'boolean',
-    retrieval: v => v === 'bm25' || v === 'keyword' || v === 'embedding',
+    retrieval: v => v === 'bm25' || v === 'keyword' || v === 'embedding' || v === 'localembedding',
     embeddingBaseURL: v => typeof v === 'string',
     embeddingModel: v => typeof v === 'string',
     embeddingApiKeyEnv: v => typeof v === 'string',

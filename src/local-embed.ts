@@ -104,7 +104,7 @@ async function doLoad(config: Config): Promise<void> {
 
 /** 后台预热（fire-and-forget）：apply() 时调用。失败安静——状态留痕即可。 */
 export function preloadLocalEmbedder(config: Config): void {
-  if (!config.localEmbedding) return
+  if (config.retrieval !== 'localembedding') return
   if (st.state === 'ready' || st.state === 'loading') return
   if (st.state === 'failed' && st.failedAt !== undefined && Date.now() - st.failedAt < FAIL_COOLDOWN_MS) return
   st.state = 'loading'
