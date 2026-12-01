@@ -304,6 +304,25 @@ API 500——**绝不写技能正文、会话内容、query 文本或密钥**。
 | `test-edge.mjs` | repoDir 缺失等边界 |
 | `e2e-*.sh` | 隔离 `DSH_HOME=/tmp/...` 的 headless 真实 agent 端到端 |
 
+## 召回输入净化（beta.23：机器噪音 kind 过滤）
+
+live 误诊链实证：会话消息流里 `user/message` 的 `source.kind` 有大量机器噪音——
+`skill-catalog`（整本技能目录 31K 字符！）/`runtime-context`/`time-context`/`dsh-mnemon`/
+`user-approval`/`model-selection`/`subagent-settled`/`tool-jobs`。beta.22 前只滤 `plugin:`
+前缀，噪音全参与打分，双向危害：
+
+1. **稀释真命中**：噪音挤占 800 字符查询预算，覆盖比例被稀释，beta.22 的覆盖压分
+   反过来误杀真命中（实测正确技能 16.4 → 4.4 压线）。
+2. **喂出假命中**：噪音文本里的 DSH/plugin/配置词汇让元技能（test-workflow、
+   skill-distillation 这类）蹭分误注入——用户侧观感「注入的都是不相关的旧技能」。
+
+修复：召回查询构造与反思提醒的任务边界判定改用 **allowlist**——只计 kind 缺失/为空/
+`user`/`schedule`/`goal` 的消息，其余全部排除。精度优先：漏召静默无害，误召有害。
+回归用例锁定「同轮混入噪音后注入结果与无噪音完全一致」。
+
+同期修复：测试脚本 `DSH_HOME` 强制覆盖（shell 会继承 live `DSH_HOME`，`??=` 永不生效，
+测试夹具写入 live 日志的污染事故根因）。
+
 ## LoreSkill 侧约定（本地 0.4.0 + 用户改动版）
 
 - 共享仓实体：`<name>/SKILL.md` + `versions/`（本插件忽略 versions/）

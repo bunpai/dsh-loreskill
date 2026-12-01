@@ -96,11 +96,22 @@ function extractText(message: RecallUserMessage): string {
   return out.trim()
 }
 
-/** 是否插件自己产出的消息（召回通知/顾问干预等）——跳过防自喂循环。
- *  两种惯例并存：advisor 系 'plugin:<name>' 前缀 kind；core 系 kind='plugin' + plugin 字段。 */
-function isPluginSourced(message: RecallUserMessage): boolean {
+/** 是否真实任务内容——召回查询与任务边界判定共用的 allowlist（beta.23）。
+ *
+ *  背景（live 实测误诊链）：会话消息流里 user/message 的 source.kind 有大量机器
+ *  噪音——skill-catalog（整本技能目录 31K 字符！）/runtime-context/time-context/
+ *  dsh-mnemon/user-approval/model-selection/subagent-settled/tool-jobs。它们双向
+ *  危害：①噪音挤占 800 字符查询预算稀释覆盖率，真命中被压分误杀（实测正确技能
+ *  16.4→4.4 压线）②噪音文本的 DSH/plugin 词汇让元技能蹭分误注入。beta.22 前只滤
+ *  plugin: 前缀，噪音全参与打分。
+ *
+ *  精度优先原则：漏召静默无害，误召有害——宁可用 allowlist 漏掉未来某种新型
+ *  真实输入渠道，也不让未知机器噪音混进来。无 source 视为真实创作内容（保守纳入）。
+ *  本判定同时满足防自喂循环：插件消息（plugin:/plugin kind）天然不在白名单里。 */
+function isTaskContent(message: RecallUserMessage): boolean {
   const kind = message.source?.kind ?? ''
-  return kind === 'plugin' || kind.startsWith('plugin:')
+  if (kind === '') return true
+  return kind === 'user' || kind === 'schedule' || kind === 'goal'
 }
 
 /** 构造召回指针通知（v4 直接生产者来源，与 dsh-mastermind 同契约）。 */
@@ -155,10 +166,10 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
         return decision
       }
 
-      // 汇总本批非插件来源的文本
+      // 汇总本批真实任务内容的文本（机器噪音 kind 全排除——allowlist，见 isTaskContent）
       let queryText = ''
       for (const m of incoming) {
-        if (isPluginSourced(m)) continue
+        if (!isTaskContent(m)) continue
         queryText += extractText(m) + ' '
       }
       queryText = queryText.trim().slice(0, QUERY_CAP)
@@ -328,10 +339,10 @@ export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): ()
       const turn = payload.turn
       if (turn === undefined || turn < 1) return decision
 
-      // 任务边界：真实用户文本消息进入（插件通知/steer 不算）
+      // 任务边界：真实任务内容消息进入（机器噪音/插件通知/steer 都不算——同一 allowlist）
       let hasUserText = false
       for (const m of incoming) {
-        if (isPluginSourced(m)) continue
+        if (!isTaskContent(m)) continue
         if (extractText(m).trim().length >= 1) { hasUserText = true; break }
       }
       if (!hasUserText) return decision
