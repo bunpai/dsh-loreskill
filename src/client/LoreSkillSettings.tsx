@@ -186,6 +186,18 @@ export function LoreSkillSettings() {
           <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
             hint='沉淀入库前与既有技能算余弦相似度，超过此值判为同主题碎片并合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。非 embedding 模式用 Jaccard 兜底（弱）。' />
         </>}
+        <Chk title='本地向量召回兜底' k='localEmbedding' locked={locked.has('localEmbedding')} draft={d} set={set}
+          hint='BM25 检索落空时用内置的小向量模型（transformers.js，完全本地无服务依赖）按语义补召回——中文口语与英文技能名之间的词汇鸿沟主要靠它跨。首次启用下载约 24MB 模型到插件自留地，热推理约 2ms。关闭则召回永远纯 BM25。' />
+        {Boolean(d.localEmbedding) && <>
+          <Txt title='本地向量模型' k='localEmbeddingModel' locked={locked.has('localEmbeddingModel')} draft={d} set={set}
+            placeholder='Xenova/bge-small-zh-v1.5'
+            hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数。' />
+          <Num title='向量召回阈值' k='localEmbeddingThreshold' unit='cos' locked={locked.has('localEmbeddingThreshold')} draft={d} set={set}
+            hint='语义召回的最低余弦相似度（默认 0.42；实测真命中 0.49-0.54，无关噪音 0.31-0.36）。调高更保守少注入，调低更灵敏。' />
+          <Txt title='模型下载镜像' k='localEmbeddingMirror' locked={locked.has('localEmbeddingMirror')} draft={d} set={set}
+            placeholder='https://hf-mirror.com/'
+            hint='可选——HuggingFace 镜像根地址（国内直连困难时填 https://hf-mirror.com/），留空用官方源。' />
+        </>}
       </fieldset>
       <fieldset>
         <legend>主动召回</legend>

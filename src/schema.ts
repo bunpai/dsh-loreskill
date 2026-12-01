@@ -32,4 +32,8 @@ export const ConfigSchema = Schema.object({
   recallMinScore: Schema.number().default(DEFAULT_CONFIG.recallMinScore).description('召回 BM25 最低分阈值'),
   recallMaxSkills: Schema.number().default(DEFAULT_CONFIG.recallMaxSkills).description('单次最多召回几个技能'),
   dedupeThreshold: Schema.number().default(DEFAULT_CONFIG.dedupeThreshold).description('碎片合并 cosine 相似度阈值（embedding 模式）'),
+  localEmbedding: Schema.boolean().default(DEFAULT_CONFIG.localEmbedding).description('内置本地向量引擎：BM25 落空时向量兜底召回（首次启用下载 ~24MB 模型）'),
+  localEmbeddingModel: Schema.string().default(DEFAULT_CONFIG.localEmbeddingModel).description('本地向量模型 HuggingFace id'),
+  localEmbeddingThreshold: Schema.number().default(DEFAULT_CONFIG.localEmbeddingThreshold).description('向量兜底召回 cosine 阈值'),
+  localEmbeddingMirror: Schema.string().default(DEFAULT_CONFIG.localEmbeddingMirror).description('模型下载镜像（空=HF 直连；国内可配 https://hf-mirror.com/）'),
 })

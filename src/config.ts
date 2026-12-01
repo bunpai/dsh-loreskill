@@ -67,6 +67,16 @@ export interface Config {
   /** 碎片合并阈值：retrieval=embedding 时新技能与既有技能 cosine 相似度超过此值判为
    *  同主题碎片，走 LLM 合并而不是新建。默认 0.80（双模型实测校准：同主题换皮 0.80-0.86 / 同域不同任务 0.72-0.76 / 无关 <0.5） */
   dedupeThreshold: number
+  /** 内置本地向量引擎（transformers.js + 量化 ONNX，beta.24）：BM25 落空时用向量兜底召回——
+   *  解决口语化短消息的词汇鸿沟（「在测试环境下测试」BM25 0.5 分 vs cosine 0.54）。
+   *  首次启用后台下载 ~24MB 模型到 <DSH_HOME>/loreskill/models；加载失败静默回退纯 BM25。 */
+  localEmbedding: boolean
+  /** 本地向量模型（HuggingFace id，需 transformers.js 兼容的量化 ONNX）。默认中文优化小模型 */
+  localEmbeddingModel: string
+  /** 向量兜底召回的 cosine 阈值（spike 校准：真命中 0.49-0.73 / 噪音地板 0.31-0.36）。默认 0.42 */
+  localEmbeddingThreshold: number
+  /** 模型下载镜像（空=huggingface.co 直连；国内可配 https://hf-mirror.com/） */
+  localEmbeddingMirror: string
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -95,4 +105,8 @@ export const DEFAULT_CONFIG: Config = {
   recallMinScore: 4,
   recallMaxSkills: 2,
   dedupeThreshold: 0.80,
+  localEmbedding: true,
+  localEmbeddingModel: 'Xenova/bge-small-zh-v1.5',
+  localEmbeddingThreshold: 0.42,
+  localEmbeddingMirror: '',
 }

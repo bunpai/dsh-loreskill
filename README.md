@@ -323,6 +323,37 @@ live 误诊链实证：会话消息流里 `user/message` 的 `source.kind` 有�
 同期修复：测试脚本 `DSH_HOME` 强制覆盖（shell 会继承 live `DSH_HOME`，`??=` 永不生效，
 测试夹具写入 live 日志的污染事故根因）。
 
+## 本地向量语义召回（beta.24）
+
+**问题**：BM25 是词汇匹配——中文口语（「在测试环境下测试」）与英文 kebab-case
+技能名（dsh-plugin-test-workflow）之间有跨语言词汇鸿沟，真命中打不出分数。
+beta.22 时代这类命中靠机器噪音词汇偶然搭桥，beta.23 净化噪音后鸿沟裸露。
+
+**方案**：插件内置 transformers.js + 量化 ONNX 小模型（默认
+`Xenova/bge-small-zh-v1.5`，2400 万参数中文优化，q8 量化 24MB），完全本地、
+无服务依赖、离线可用：
+
+- **两层检索**：BM25 快速路永远先行（毫秒级）；BM25 全落空且本地向量启用时，
+  按语义补召回（cosine ≥ `localEmbeddingThreshold`，默认 0.42；实测真命中
+  0.49-0.54 vs 无关噪音 0.31-0.36）
+- **性能**：热推理 ~2ms/条（远端 embedding 服务 ~400ms）；首次启用下载 24MB
+  模型到 `~/.dsh/loreskill/models`，冷启动 ~5s 在后台预热不阻塞插件加载
+- **失败静默**：模型未就绪/下载失败/加载异常 → 安静回退纯 BM25，永远不会比
+  没装这功能差；坏配置 10 分钟冷却后才重试
+- **可观测**：`recall.inject` 日志带 `method=bm25|embed` 字段，转化率分开归因
+- **跨平台统一**：Windows 机器没有 omlx 也能用语义召回（onnxruntime-node
+  自带三平台 N-API 预编译二进制）
+
+**配置键**（检索 fieldset）：`localEmbedding`（默认开）、`localEmbeddingModel`、
+`localEmbeddingThreshold`（0.42）、`localEmbeddingMirror`（国内可填
+`https://hf-mirror.com/`）。
+
+**成本**：依赖安装体积 287MB（onnxruntime-node 三平台二进制同包，一次性，
+pnpm store 跨项目去重）；加载后 RSS 约 200MB。不用向量就关掉开关，只占磁盘不占内存。
+
+**已知瑕疵**：onnxruntime-node 在 macOS 进程退出时偶发 `mutex lock failed`
+原生崩溃——发生在退出拆卸阶段，运行期无影响，宿主退出时基本不可见。
+
 ## LoreSkill 侧约定（本地 0.4.0 + 用户改动版）
 
 - 共享仓实体：`<name>/SKILL.md` + `versions/`（本插件忽略 versions/）

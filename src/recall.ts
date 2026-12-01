@@ -10,8 +10,10 @@
  * 设计约束：
  * - 指针而非正文：只注「去 load 哪个技能」，正文仍走 loreskill load——
  *   保住 skill_stats.json inject_count 遥测回路，误报成本仅几十 token。
- * - 检索永远用 BM25（毫秒级、无网络）：pre-step 瀑布在 turn 关键路径上，
- *   embedding 的延迟与脆弱性不值得；泛化召回靠蒸馏 prompt 的能力词汇解决。
+ * - 检索分两层（beta.24 修订）：BM25 快速路永远先行（毫秒级、无网络）；
+ *   BM25 全落空时本地 embedding 兜底——transformers.js 小模型热推理 ~2ms，
+ *   无服务依赖，失败/未就绪静默回退纯 BM25。跨语言词汇鸿沟（中文口语 vs
+ *   英文 kebab-case 技能名）只有语义层能跨。
  * - 绝不 throw：瀑布里炸了会断 step——全部 try/catch 兜底返回原 decision。
  * - 防循环：跳过 source.kind 以 'plugin:' 开头的消息（含自己的召回通知）。
  * - 工具门控：agent 可见工具集里没有 loreskill 时（restricted 子代理），
@@ -24,9 +26,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Config } from './config.js'
 import type { SkillRepo, SkillEntry } from './repo.js'
-import { rankBm25 } from './search.js'
+import { rankBm25, cosine } from './search.js'
 import { visibleByCwd } from './tool.js'
 import { logEvent } from './log.js'
+import { embedLocal, localEmbedStatus } from './local-embed.js'
 
 /** 最小结构契约——只对齐我们用到的字段，避免深依赖宿主类型版本。 */
 interface RecallUserMessage {
@@ -135,6 +138,43 @@ export interface RecallDeps {
   hasTool?: (agent: unknown) => boolean
 }
 
+/** 文档向量缓存键：内容变（编辑/合并）即失效重算——内存级缓存即可，
+ *  bge-small 单条 ~2ms，仓规模（几十技能）全量重算也就几十毫秒。 */
+function vecKey(e: SkillEntry): string {
+  return e.name + '@' + Math.floor(e.mtimeMs)
+}
+
+/** embedding 兜底召回（beta.24）：BM25 全落空时的语义补刀。
+ *  词汇鸿沟实证：「在测试环境下测试」BM25 0.5 分（阈值 4 永远够不着），
+ *  cosine 0.54——用户口语化短消息与技能名/描述的字面错位是 BM25 结构性盲区。
+ *  只在 embedder ready 时用；任何一步失败返回空（= 纯 BM25 行为，不引入新故障面）。 */
+async function embeddingFallback(
+  visible: SkillEntry[],
+  queryText: string,
+  config: Config,
+  cache: Map<string, number[]>,
+): Promise<{ name: string; description: string; score: number }[]> {
+  try {
+    if (localEmbedStatus().state !== 'ready') return []
+    const qv = await embedLocal(queryText)
+    if (qv === undefined) return []
+    const vecs: (number[] | undefined)[] = visible.map(e => cache.get(vecKey(e)))
+    for (let i = 0; i < visible.length; i++) {
+      if (vecs[i] !== undefined) continue
+      const v = await embedLocal(visible[i].name + '\n' + visible[i].description)
+      if (v !== undefined) { cache.set(vecKey(visible[i]), v); vecs[i] = v }
+    }
+    const out: { name: string; description: string; score: number }[] = []
+    for (let i = 0; i < visible.length; i++) {
+      const v = vecs[i]
+      if (v === undefined || v.length !== qv.length) continue
+      const score = cosine(qv, v)
+      if (score >= config.localEmbeddingThreshold) out.push({ name: visible[i].name, description: visible[i].description, score })
+    }
+    return out.sort((a, b) => b.score - a.score)
+  } catch { return [] }
+}
+
 /**
  * wireRecall —— 注册 agent/pre-step 瀑布钩子。返回 disposer。
  * 命中时把召回指针 append 进 decision.messages，与用户任务同步进入上下文。
@@ -142,6 +182,8 @@ export interface RecallDeps {
 export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
   // WeakMap：agent 销毁后 cooldown 表随之回收，不泄漏
   const cooldowns = new WeakMap<object, Map<string, number>>()
+  // 文档向量内存缓存（embedding 兜底用）——内容键控，编辑即失效
+  const docVecCache = new Map<string, number[]>()
   // recall.skip 每个 agent 只记一次——restricted 子代理每个 step 都触发钩子，防刷屏
   const skipLogged = new WeakSet<object>()
 
@@ -180,24 +222,38 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
       const all = await deps.repo.list()
       const visible = visibleByCwd(all, cwd)
       if (visible.length === 0) return decision
-      const ranked = rankBm25(visible, queryText, config)
-      const scored = ranked.filter(s => s.score >= config.recallMinScore)
       // 家族折叠（beta.21）：同主题变体簇（ic-sway-vision-measure/ic-sway-jitter-measurement
       // 这类名字 token 重叠 ≥50% 的技能）一次最多召回一个——Windows 实测 4 个槽位
-      // 被同一家族占满，注意力稀释还浪费冷却。簇内保留分数最高者（rankBm25 输出已按分排序）。
-      const familiyCollapsed: typeof scored = []
-      for (const h of scored) {
-        const ht = new Set(h.name.split('-').filter(t => t !== ''))
-        const dup = familiyCollapsed.some(o => {
-          const ot = new Set(o.name.split('-').filter(t => t !== ''))
-          let inter = 0
-          for (const t of ht) if (ot.has(t)) inter++
-          const uni = ht.size + ot.size - inter
-          return uni > 0 && inter / uni >= 0.5
-        })
-        if (!dup) familiyCollapsed.push(h)
+      // 被同一家族占满，注意力稀释还浪费冷却。簇内保留分数最高者（输入已按分排序）。
+      const collapseAndCap = (scored: { name: string; description: string; score: number }[]): { name: string; description: string; score: number }[] => {
+        const familiyCollapsed: { name: string; description: string; score: number }[] = []
+        for (const h of scored) {
+          const ht = new Set(h.name.split('-').filter(t => t !== ''))
+          const dup = familiyCollapsed.some(o => {
+            const ot = new Set(o.name.split('-').filter(t => t !== ''))
+            let inter = 0
+            for (const t of ht) if (ot.has(t)) inter++
+            const uni = ht.size + ot.size - inter
+            return uni > 0 && inter / uni >= 0.5
+          })
+          if (!dup) familiyCollapsed.push(h)
+        }
+        return familiyCollapsed.slice(0, Math.max(1, config.recallMaxSkills))
       }
-      const hits = familiyCollapsed.slice(0, Math.max(1, config.recallMaxSkills))
+
+      // BM25 快速路：命中即走，毫秒级零成本
+      const ranked = rankBm25(visible, queryText, config)
+      let method = 'bm25'
+      let hits = collapseAndCap(ranked.filter(s => s.score >= config.recallMinScore))
+      // embedding 兜底（beta.24）：BM25 全落空时语义补刀——本地引擎热推理 ~2ms，
+      // 无网络无服务依赖；未就绪/失败返回空 = 纯 BM25 行为
+      if (hits.length === 0 && config.localEmbedding) {
+        const embHits = await embeddingFallback(visible, queryText, config, docVecCache)
+        if (embHits.length > 0) {
+          method = 'embed'
+          hits = collapseAndCap(embHits)
+        }
+      }
       if (hits.length === 0) return decision
 
       // 冷却：同 agent 同技能 30 分钟内只召回一次
@@ -217,6 +273,7 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
         skills: freshHits.map(h => h.name).join(','),
         scores: freshHits.map(h => Math.round(h.score * 10) / 10).join(','),
         turn: payload.turn ?? -1,
+        method, // bm25|embed——转化率分析要分开看两路的功劳（beta.24）
       })
       return { ...decision, messages: [...decision.messages, recallNotice(freshHits)] }
     } catch (e) {
