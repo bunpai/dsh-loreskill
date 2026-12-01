@@ -1,6 +1,6 @@
 {
   "name": "dsh-loreskill",
-  "version": "0.1.0-beta.24",
+  "version": "0.1.0-beta.25",
   "description": "DSH plugin: progressive disclosure of a LoreSkill shared skill repo via a single search/list/load tool, with usage telemetry back into skill_stats.json.",
   "type": "module",
   "license": "MIT",
@@ -40,6 +40,7 @@
   "files": [
     "src",
     "lib",
+    "models",
     "dshx.yml",
     "cordis.patch.yml",
     "README.md"

@@ -21,6 +21,8 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { logEvent } from './log.js'
 import type { Config } from './config.js'
 
@@ -32,7 +34,7 @@ interface ExtractorLike {
 }
 interface TransformersLike {
   pipeline: (task: string, model: string, opts: Record<string, unknown>) => Promise<ExtractorLike>
-  env: { cacheDir: string; remoteHost: string; allowLocalModels?: boolean }
+  env: { cacheDir: string; remoteHost: string; allowLocalModels?: boolean; allowRemoteModels?: boolean; localModelPath?: string }
 }
 
 type EmbedState = 'idle' | 'loading' | 'ready' | 'failed'
@@ -52,9 +54,18 @@ function dshHome(): string {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh')
 }
 
-/** 模型缓存目录：插件自留地内持久化（不依赖 /tmp，重装插件不丢模型）。 */
+/** 模型缓存目录：插件自留地内持久化（不依赖 /tmp，重装插件不丢模型）。
+ *  仅下载路径用——内置模型场景不经过这里。 */
 export function modelCacheDir(): string {
   return join(dshHome(), 'loreskill', 'models')
+}
+
+/** 随插件打包的模型根目录（beta.25）：<包根>/models/，git 分发内置。
+ *  默认模型随包发布——安装即得，零运行时下载，跨机器不依赖 HuggingFace
+ *  可达性（Windows/国内网络场景的关键路径）。lib/local-embed.js 在 lib/ 下，
+ *  上一级即包根。 */
+export function bundledModelsDir(): string {
+  return fileURLToPath(new URL('../models/', import.meta.url))
 }
 
 /** 当前状态——recall 只认 'ready'；UI/诊断用来展示。 */
@@ -68,9 +79,19 @@ async function doLoad(config: Config): Promise<void> {
   // 未安装/加载失败都走 catch——onnxruntime-node 是 N-API 原生模块，
   // Electron 宿主兼容性未验证，最坏情况就是这里永远 catch。
   const mod = (await import('@huggingface/transformers')) as unknown as TransformersLike
+  // 打包优先（beta.25）：包内 models/ 有该模型 → 纯本地加载，断网可用零下载；
+  // 没有（用户自定义了别的模型）→ 走缓存目录 + 远端下载的老路径。
+  const bundled = existsSync(join(bundledModelsDir(), config.localEmbeddingModel))
   // 必须在 pipeline 创建前配置全局 env（库级单例）
   mod.env.cacheDir = modelCacheDir()
   if (config.localEmbeddingMirror !== '') mod.env.remoteHost = config.localEmbeddingMirror
+  if (bundled) {
+    mod.env.localModelPath = bundledModelsDir()
+    mod.env.allowRemoteModels = false
+    mod.env.allowLocalModels = true
+  } else {
+    mod.env.allowRemoteModels = true
+  }
   const extractor = await mod.pipeline('feature-extraction', config.localEmbeddingModel, { dtype: 'q8' })
   // 热身一次——首次推理有 JIT/内存分配开销
   await extractor('预热', { pooling: 'mean', normalize: true })
@@ -78,7 +99,7 @@ async function doLoad(config: Config): Promise<void> {
   st.state = 'ready'
   st.loadMs = Date.now() - t0
   st.error = undefined
-  logEvent('info', 'localembed.ready', { loadMs: st.loadMs, model: config.localEmbeddingModel, cacheDir: modelCacheDir() })
+  logEvent('info', 'localembed.ready', { loadMs: st.loadMs, model: config.localEmbeddingModel, source: bundled ? 'bundled' : 'download' })
 }
 
 /** 后台预热（fire-and-forget）：apply() 时调用。失败安静——状态留痕即可。 */

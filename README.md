@@ -336,8 +336,11 @@ beta.22 时代这类命中靠机器噪音词汇偶然搭桥，beta.23 净化噪�
 - **两层检索**：BM25 快速路永远先行（毫秒级）；BM25 全落空且本地向量启用时，
   按语义补召回（cosine ≥ `localEmbeddingThreshold`，默认 0.42；实测真命中
   0.49-0.54 vs 无关噪音 0.31-0.36）
-- **性能**：热推理 ~2ms/条（远端 embedding 服务 ~400ms）；首次启用下载 24MB
-  模型到 `~/.dsh/loreskill/models`，冷启动 ~5s 在后台预热不阻塞插件加载
+- **性能**：热推理 ~2ms/条（远端 embedding 服务 ~400ms）
+- **模型随包内置（beta.25 起）**：默认模型打包在插件 `models/` 目录（23MB），
+  安装即得——零运行时下载、离线可用、不依赖 HuggingFace 可达性（Windows/国内
+  网络的关键路径），冷启动 ~150ms。仅在自定义 `localEmbeddingModel` 为其他模型时
+  才走运行时下载（缓存 `~/.dsh/loreskill/models`，镜像可配）
 - **失败静默**：模型未就绪/下载失败/加载异常 → 安静回退纯 BM25，永远不会比
   没装这功能差；坏配置 10 分钟冷却后才重试
 - **可观测**：`recall.inject` 日志带 `method=bm25|embed` 字段，转化率分开归因
