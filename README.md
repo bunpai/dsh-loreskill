@@ -218,6 +218,31 @@ beta.18 的「每 10 轮提醒一次」训练模型无视提醒（无活干也�
 `src/client/`，构建时转 CJS 装进 `window.__ModuleLoader__` 壳（照
 dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
 
+## 向量引擎子进程隔离（beta.27）
+
+**事故背景**（Windows 实锤）：`@huggingface/transformers` 硬依赖 sharp，
+在宿主进程内加载会把 sharp 0.34.x 的 `libvips-42.dll` 映射进 DSH 宿主；
+应用自带 sharp 0.35.x 的 libvips 版本不同——Windows 同名 DLL 一进程只载
+一份，后加载方符号对不上直接 `ERR_DLOPEN_FAILED`，应用的图像管线
+（截图等）当场死亡。
+
+**架构**：向量引擎整体搬进独立子进程 `lib/embed-worker.mjs`：
+
+- 宿主侧 `local-embed.ts` 只做 IPC：`spawn(process.execPath, worker,
+  { ELECTRON_RUN_AS_NODE: 1 })`——Electron 二进制以纯 node 模式运行
+  worker（普通 node 宿主该变量无害），stdin/stdout 换行 JSON 协议；
+- transformers / sharp / onnxruntime **永不进入宿主进程**——同名 DLL
+  冲突在建模上不可能发生，且对应用未来任何 sharp 版本免疫；
+- 红利：onnxruntime ~200MB RSS 不占宿主内存；macOS 退出时 onnxruntime
+  的 mutex lock 拆卸崩溃不再沾宿主；
+- 弹性：worker 崩溃 → 状态转 failed、安静降级纯 BM25，冷却后可重试；
+  配置变更/插件 dispose 都会杀掉子进程，不留孤儿；
+- 状态机与对外 API 不变（`idle/loading/ready/failed`），recall/search/
+  dedupe 消费方零改动。
+
+**Windows 用户注意**：beta.27 起不再需要任何 sharp 桥接/override 修复
+（beta.26 及之前的临时方案），已做的桥接留着无害也可移除。
+
 ## 从 dsh-skillclaw 迁移（beta.20 起改名 loreskill）
 
 beta.20 起插件更名 **dsh-loreskill**（工具名 `loreskill`，仓 github.com/bunpai/dsh-loreskill）。旧 URL 由 GitHub 重定向，已装实例不炸，但建议换名安装。

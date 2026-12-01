@@ -21,7 +21,7 @@ import { composeConfig, readUserConfigSync, userConfigPath } from './user-config
 import { callChat, readLoreskillLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile, markPluginInstance } from './log.js'
 import { createRecallTracker, wireDistillReminder, wireRecall } from './recall.js'
-import { preloadLocalEmbedder, resetLocalEmbedder, localEmbedStatus } from './local-embed.js'
+import { preloadLocalEmbedder, resetLocalEmbedder, disposeLocalEmbedder, localEmbedStatus } from './local-embed.js'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 
@@ -223,5 +223,6 @@ export function apply(ctx: Context, patchConfig: Config) {
     disposeRecall()
     disposeReminder()
     disposeSection()
+    disposeLocalEmbedder()
   }
 }
