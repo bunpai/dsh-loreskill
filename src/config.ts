@@ -78,6 +78,9 @@ export interface Config {
   localEmbeddingModel: string
   /** 向量兜底召回的 cosine 阈值（spike 校准：真命中 0.49-0.73 / 噪音地板 0.31-0.36）。默认 0.42 */
   localEmbeddingThreshold: number
+  /** 向量兜底 margin 门（beta.28）：候选分须超出其余候选均值这么多才注入。
+   *  校准：噪音 margin≤0.079 / 真命中 ≥0.101（VL-2B+bge 双模型），默认 0.09。 */
+  recallEmbedMargin: number
   /** 模型下载镜像（空=huggingface.co 直连；国内可配 https://hf-mirror.com/） */
   localEmbeddingMirror: string
 }
@@ -111,5 +114,6 @@ export const DEFAULT_CONFIG: Config = {
   localEmbedding: true,
   localEmbeddingModel: 'Xenova/bge-small-zh-v1.5',
   localEmbeddingThreshold: 0.42,
+  recallEmbedMargin: 0.09,
   localEmbeddingMirror: '',
 }

@@ -97,6 +97,7 @@ export function sanitizeUserConfig(raw: Record<string, unknown>, locked: Readonl
     localEmbedding: v => typeof v === 'boolean',
     localEmbeddingModel: v => typeof v === 'string',
     localEmbeddingThreshold: v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+    recallEmbedMargin: v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.5,
     localEmbeddingMirror: v => typeof v === 'string',
   }
   for (const [k, v] of Object.entries(raw)) {

@@ -137,6 +137,38 @@ export interface RecallDeps {
   hasTool?: (agent: unknown) => boolean
 }
 
+/** 向量命中双门过滤（beta.28）——纯函数导出便于单测。
+ *  绝对阈值对向量召回结构性失效（VL-2B/bge 双模型实测）：向量空间里「最相近的
+ *  邻居」永远存在，无关查询的 top1 分（0.657）可以比真命中（0.654）还高——压缩
+ *  空间中技术中文 topical 相似度 dominate，任何固定阈值都分不开。
+ *  但 margin（分数超出其余候选均值）完美分离：无关查询全体挤在一起 margin≤0.079，
+ *  真命中技能从分布里跳出来 margin≥0.101（两个模型同规律，7 查询样本）。
+ *  双门互补：绝对地板杀低分垃圾（全体贴地时矮子拔将军的情形），
+ *  margin 杀压缩空间的假朋友。边界：仅 1 个候选时 margin 无意义只走地板；
+ *  margin=0 视为关闭该门（用户直觉里的「off」值），退化为纯绝对地板。 */
+export function filterEmbedHits<T extends { score: number }>(
+  scored: T[],
+  absFloor: number,
+  margin: number,
+): T[] {
+  const out: T[] = []
+  for (const s of scored) {
+    if (s.score < absFloor) continue
+    if (scored.length >= 2) {
+      let restSum = 0
+      let restN = 0
+      for (const o of scored) {
+        if (o === s) continue
+        restSum += o.score
+        restN++
+      }
+      if (margin > 0 && restN > 0 && s.score - restSum / restN < margin) continue
+    }
+    out.push(s)
+  }
+  return out
+}
+
 /** embedding 兜底召回（beta.26 引擎统一）：BM25 全落空时的语义补刀。
  *  词汇鸿沟实证：「在测试环境下测试」BM25 0.5 分（阈值 4 永远够不着），
  *  cosine 0.54——用户口语化短消息与技能名/描述的字面错位是 BM25 结构性盲区。
@@ -158,14 +190,13 @@ async function embeddingFallback(
       const [qv] = await emb.embed([queryText])
       if (qv === undefined || qv.length === 0) return []
       const docVecs = await embedDocs(visible, config, emb.model, emb.embed)
-      const out: Hit[] = []
+      const scored: Hit[] = []
       for (let i = 0; i < visible.length; i++) {
         const v = docVecs[i]
         if (v === undefined || v.length !== qv.length) continue
-        const score = cosine(qv, v)
-        if (score >= config.localEmbeddingThreshold) out.push({ name: visible[i].name, description: visible[i].description, score })
+        scored.push({ name: visible[i].name, description: visible[i].description, score: cosine(qv, v) })
       }
-      return out.sort((a, b) => b.score - a.score)
+      return filterEmbedHits(scored, config.localEmbeddingThreshold, config.recallEmbedMargin).sort((a, b) => b.score - a.score)
     })().catch(() => [] as Hit[])
     // 4s 封顶的竞速；输家 promise 已内挂 catch，不会 unhandled rejection
     const timeout = new Promise<Hit[]>(res => setTimeout(() => res([]), 4000))
@@ -267,7 +298,7 @@ export function wireRecall(ctx: Context, deps: RecallDeps): () => void {
       deps.tracker?.record(agentKey, freshHits.map(h => h.name), payload.turn ?? -1)
       logEvent('info', 'recall.inject', {
         skills: freshHits.map(h => h.name).join(','),
-        scores: freshHits.map(h => Math.round(h.score * 10) / 10).join(','),
+        scores: freshHits.map(h => Math.round(h.score * 1000) / 1000).join(','),
         turn: payload.turn ?? -1,
         method, // bm25|embed——转化率分析要分开看两路的功劳（beta.24）
       })

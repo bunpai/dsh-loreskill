@@ -35,5 +35,6 @@ export const ConfigSchema = Schema.object({
   localEmbedding: Schema.boolean().default(DEFAULT_CONFIG.localEmbedding).description('废弃（beta.26）——retrieval=localembedding 即开内置引擎；保留仅为兼容旧配置'),
   localEmbeddingModel: Schema.string().default(DEFAULT_CONFIG.localEmbeddingModel).description('本地向量模型 HuggingFace id'),
   localEmbeddingThreshold: Schema.number().default(DEFAULT_CONFIG.localEmbeddingThreshold).description('向量兜底召回 cosine 阈值'),
+  recallEmbedMargin: Schema.number().default(DEFAULT_CONFIG.recallEmbedMargin).description('向量兜底 margin 门（候选须超出其余均值）'),
   localEmbeddingMirror: Schema.string().default(DEFAULT_CONFIG.localEmbeddingMirror).description('模型下载镜像（空=HF 直连；国内可配 https://hf-mirror.com/）'),
 })

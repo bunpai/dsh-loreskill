@@ -218,6 +218,27 @@ beta.18 的「每 10 轮提醒一次」训练模型无视提醒（无活干也�
 `src/client/`，构建时转 CJS 装进 `window.__ModuleLoader__` 壳（照
 dsh-mastermind）；package.json `dsh.client` 声明 + `./client` export。
 
+## 向量召回双门（beta.28）
+
+绝对阈值对向量召回**结构性失效**（生产实测）：向量空间里「最相近的邻居」
+永远存在——无关查询的 top1 相似度（0.657）可以比真命中（0.654）还高，
+压缩向量空间中技术中文 topical 相似度 dominate，任何固定阈值都分不开真假。
+
+但 **margin（候选分超出其余候选均值的幅度）完美分离**：
+
+| | 无关噪音 margin | 真命中 margin |
+|---|---|---|
+| VL-2B（远端） | ≤0.054 | ≥0.113 |
+| bge-small-zh（内置） | ≤0.079 | ≥0.101 |
+
+无关查询全体候选挤在一起（矮子拔将军），真命中时技能从分布里跳出来。
+因此向量兜底注入需同时过两门：
+
+- **绝对地板** `localEmbeddingThreshold`（0.42）——杀全体贴地的低分垃圾；
+- **margin 门** `recallEmbedMargin`（0.09）——杀压缩空间的假朋友，设为 0 关闭。
+
+夹具回归（生产实测分布重构）：`node tests/embed-margin.mjs`。
+
 ## 向量引擎子进程隔离（beta.27）
 
 **事故背景**（Windows 实锤）：`@huggingface/transformers` 硬依赖 sharp，

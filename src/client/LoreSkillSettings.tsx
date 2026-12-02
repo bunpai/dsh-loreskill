@@ -188,15 +188,18 @@ export function LoreSkillSettings() {
           <Txt title='本地向量模型' k='localEmbeddingModel' locked={locked.has('localEmbeddingModel')} draft={d} set={set}
             placeholder='Xenova/bge-small-zh-v1.5'
             hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数，已随插件打包。' />
-          <Num title='向量召回阈值' k='localEmbeddingThreshold' unit='cos' locked={locked.has('localEmbeddingThreshold')} draft={d} set={set}
-            hint='语义召回的最低余弦相似度（默认 0.42；实测真命中 0.49-0.54，无关噪音 0.31-0.36）。调高更保守少注入，调低更灵敏。' />
           <Txt title='模型下载镜像' k='localEmbeddingMirror' locked={locked.has('localEmbeddingMirror')} draft={d} set={set}
             placeholder='https://hf-mirror.com/'
             hint='可选——仅在自定义模型需要下载时生效（国内直连困难时填 https://hf-mirror.com/），留空用官方源。内置默认模型无需下载。' />
         </>}
-        {retrieval !== 'bm25' &&
-          <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
+        {retrieval !== 'bm25' && <>
+          <Num title='向量召回阈值' k='localEmbeddingThreshold' unit='cos' locked={locked.has('localEmbeddingThreshold')} draft={d} set={set}
+            hint='语义召回的绝对地板（默认 0.42）——只杀低分垃圾，真正区分相关性靠下面的 margin 门。' />
+          <Num title='向量召回 margin 门' k='recallEmbedMargin' unit='Δcos' locked={locked.has('recallEmbedMargin')} draft={d} set={set}
+            hint='候选分须超出其余候选均值这么多才注入（默认 0.09；双模型实测：无关噪音 ≤0.079，真命中 ≥0.101）。向量空间里最相近的邻居永远存在，固定阈值分不开真假——margin 度量技能是否从分布里跳出来。调高更保守，调低更灵敏。' />
+          <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set
             hint='沉淀入库前与既有技能算余弦相似度，超过此值判为同主题碎片并合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。bm25 模式无语义，用 Jaccard 兜底（弱）。' />}
+        </>}
       </fieldset>
       <fieldset>
         <legend>主动召回</legend>
