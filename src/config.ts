@@ -83,6 +83,12 @@ export interface Config {
   recallEmbedMargin: number
   /** 模型下载镜像（空=huggingface.co 直连；国内可配 https://hf-mirror.com/） */
   localEmbeddingMirror: string
+  /** 原生投影总开关（beta.29）：把仓里技能单向同步到 DSH 原生技能目录进 catalog——
+   *  scope=global→$DSH_HOME/skills，scope=workspace→<workspace>/.dsh/skills。
+   *  清单+哈希保护：用户手写的/手工改过的同名技能不覆盖不删除。 */
+  projectNative: boolean
+  /** workspace scope 技能是否投影进项目目录（写 <workspace>/.dsh/skills） */
+  projectWorkspace: boolean
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -116,4 +122,6 @@ export const DEFAULT_CONFIG: Config = {
   localEmbeddingThreshold: 0.42,
   recallEmbedMargin: 0.09,
   localEmbeddingMirror: '',
+  projectNative: true,
+  projectWorkspace: true,
 }

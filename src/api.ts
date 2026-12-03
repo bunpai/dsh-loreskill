@@ -33,6 +33,8 @@ export interface ApiHooks {
   repo: SkillRepo
   applyUser(next: Partial<Config>): void
   sparseUser(user: Partial<Config>): Partial<Config>
+  /** 最近一次投影结果（beta.29 原生化）：undefined=尚未跑过 */
+  getProjection?(): unknown
 }
 
 function trustedRequest(req: IncomingMessage): boolean {
@@ -152,7 +154,12 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               ...(s.workspace === undefined ? {} : { workspace: s.workspace }),
               ...(s.hasCli ? { cliCmd: 'python3 ' + path.join(s.dir, 'scripts', 'cli.py') } : {}),
             }))
-            return json(res, 200, { repoDir: expandHome(config.repoDir), retrieval: config.retrieval, skills })
+            const proj = hooks.getProjection?.()
+            return json(res, 200, {
+              repoDir: expandHome(config.repoDir), retrieval: config.retrieval, skills,
+              projectionEnabled: config.projectNative,
+              ...(proj === undefined ? {} : { projection: proj }),
+            })
           }
           if (req.method === 'GET' && view === 'log') {
             const config = hooks.getConfig()

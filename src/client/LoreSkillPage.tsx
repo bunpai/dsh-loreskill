@@ -16,7 +16,9 @@ interface SkillRow { name: string; description: string; resources: string[]; inj
 interface StatEntry { name: string; injectCount: number; positive: number; negative: number; neutral: number; effectiveness: number; lastInjectedAt: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
 interface LogPayload { statsFile: string; sessions: number; skills: number; cliCount: number; totalInjections: number; recall?: { injects: number; converts: number; skips: number; rate: number }; entries: StatEntry[]; timeline: TimelineEvent[] }
-interface ListPayload { repoDir: string; retrieval: string; skills: SkillRow[] }
+interface ProjectionConflict { skill: string; targetRoot: string; reason: string }
+interface ProjectionState { projected: string[]; removed: string[]; conflicts: ProjectionConflict[]; skipped: { skill: string; reason: string }[] }
+interface ListPayload { repoDir: string; retrieval: string; skills: SkillRow[]; projectionEnabled?: boolean; projection?: ProjectionState }
 interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string }
 
 const CSS = [
@@ -65,6 +67,9 @@ const CSS = [
 '.skc-detail-pre{margin:0;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-primary);font-size:11px;line-height:1.6}',
 '.skc-detail-loading{color:var(--dsw-alias-label-secondary);font-size:11px}',
 '.skc-empty{border:1px dashed var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);border-radius:12px;text-align:center;padding:34px 16px;font-size:12px;line-height:1.7}',
+'.skc-warn{border:1px solid color-mix(in srgb,#d29922 40%,transparent);background:color-mix(in srgb,#d29922 8%,transparent);color:var(--dsw-alias-label-primary);border-radius:10px;padding:10px 14px;font-size:12px;line-height:1.6}',
+'.skc-warn-line{margin-top:4px;color:var(--dsw-alias-label-secondary)}',
+'.skc-warn-line code{color:#d29922;margin-right:6px}',
 '.skc-error{border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent);color:var(--dsw-alias-state-error-primary);border-radius:10px;padding:10px 14px;font-size:12px;overflow-wrap:anywhere}',
 '.skc-beacon{align-items:center;gap:2px;height:20px;display:inline-flex}',
 '.skc-beacon i{background:linear-gradient(var(--skc-cyan), var(--skc-violet));border-radius:3px;width:3px;animation:1.8s ease-in-out infinite skc-pulse;display:block}',
@@ -225,6 +230,10 @@ export function LoreSkillPage() {
     </div>
 
     {tab === 'repo' && error !== undefined && <div className='skc-error'>{'拉取失败：' + error}</div>}
+    {tab === 'repo' && (payload?.projection?.conflicts.length ?? 0) > 0 && <div className='skc-warn'>
+      {'⚠ 原生投影冲突 ' + payload!.projection!.conflicts.length + ' 项（未覆盖用户文件）：'}
+      {payload!.projection!.conflicts.map((c, i) => <div key={i} className='skc-warn-line'><code>{c.skill}</code>{' — ' + c.reason}</div>)}
+    </div>}
     {tab === 'log' && logError !== undefined && <div className='skc-error'>{'日志拉取失败：' + logError}</div>}
 
     {tab === 'repo' && <div className='skc-list'>

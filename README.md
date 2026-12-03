@@ -29,6 +29,25 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 - `save` / `crystallize` 把主 agent 提炼的结果落盘为技能草稿 + CLI 脚手架，
   供 loreskill push/pull 双向同步回 LoreSkill 仓
 
+## 原生投影（beta.29 起）
+
+仓里的技能**单向投影**到 DSH 原生技能目录——原生目录的技能进系统注入的技能目录（catalog），模型用原生 skill 工具自选加载，不再依赖插件的召回注入：
+
+- scope=global（默认）→ `$DSH_HOME/skills/<name>/`
+- scope=workspace → `<workspace>/.dsh/skills/<name>/`（项目级 rank 更高，同名天然优先）
+
+**保护语义**（可回退的红线）：
+
+- 每个目标根放 `.loreskill-manifest.json` 记录投影文件的 sha256
+- 目标文件与清单不符 = 用户手工改过 → 冲突，**不覆盖不删除**，面板显示冲突横幅
+- 无清单记录的同名目录 = 用户自己的技能 → 冲突，绝不碰
+- 只有全部文件与清单一致时才更新/清理（技能删除/改名/换 scope 时自动清扫旧投影）
+- 投影内容 = 技能目录整棵复制（含 scripts/），排除 versions/、.merged-archive、.git
+
+开关：`projectNative`（默认开）/ `projectWorkspace`（默认开）。签名驱动：仓内容变化才重跑，15 秒巡检。
+
+**与原召回体系的关系**：投影是原生化方向的第一步——沉淀管线（distill/save/crystallize/merge/反思提醒/git）全部保留不变；召回注入与 prompt.index 暂留作对照观察期，后续版本退役。想立刻减噪可手动把 promptIndexMaxSkills 设 0、recallInject 关掉。
+
 ## 工具动作
 
 | action | 必填 | 说明 |

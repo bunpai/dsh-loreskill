@@ -272,7 +272,10 @@ export async function transcript(file: string, maxChars: number): Promise<{ text
       // 元流程指引不是会话内容——污染根因是它们原样喂给沉淀模型被抄进技能正文。
       // stripLoreskillBoilerplate 只是兜底，这里堵输入端。
       const srcKind = String(((data.source ?? {}) as Record<string, unknown>).kind ?? '')
-      if (srcKind === 'plugin' || srcKind.startsWith('plugin:')) { pluginFiltered++; continue }
+      // 机器注入的上下文类消息同样不是会话内容（beta.29）：原生投影后 skill-catalog
+      // 会带全量技能正文进会话，不过滤会把蒸馏输入淹没。user/schedule/goal/agent-message 保留。
+      const MACHINE_KINDS = new Set(['skill-catalog', 'runtime-context', 'time-context', 'dsh-mnemon', 'ptc-mode', 'compact-checkpoint', 'tool-jobs', 'subagent-settled', 'user-approval', 'model-selection'])
+      if (srcKind === 'plugin' || srcKind.startsWith('plugin:') || MACHINE_KINDS.has(srcKind)) { pluginFiltered++; continue }
       row = 'USER: ' + trunc(partsText(data.content), 600)
     } else if (type === 'assistant/message') {
       const msg = (data.message ?? {}) as Record<string, unknown>

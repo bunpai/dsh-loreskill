@@ -155,6 +155,10 @@ export function LoreSkillSettings() {
           hint='load 返回的 SKILL.md 正文截断长度，防止超长正文爆上下文（默认 12000，0 = 不截断）。' />
         <Num title='仓目录重扫间隔' k='rescanIntervalMs' unit='毫秒' locked={locked.has('rescanIntervalMs')} draft={d} set={set}
           hint='技能清单缓存时间；新增/删除技能最多延迟该时长被看到（默认 10000）。' />
+        <Chk title='投影到原生技能目录' hint='把仓里的技能复制到 DSH 原生技能目录（全局技能进系统级目录，工作区技能进项目级目录）——原生目录里的技能无需召回即可被模型自选加载；清单保护：用户手写/手工改过的文件绝不覆盖' k='projectNative' locked={locked.has('projectNative')} draft={d} set={set}
+        />
+        <Chk title='投影工作区级技能' hint='scope=workspace 的技能写入项目目录 .dsh/skills（进入项目目录才可见）；关闭则工作区技能不投影' k='projectWorkspace' locked={locked.has('projectWorkspace')} draft={d} set={set}
+        />
         <Chk title='沉淀后自动 git 提交' k='gitCommit' locked={locked.has('gitCommit')} draft={d} set={set}
           hint='仓在 git 仓库内时（向上 ≤3 层），save/distill/crystallize/scope 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
         <Num title='提示词索引条数' k='promptIndexMaxSkills' unit='条' locked={locked.has('promptIndexMaxSkills')} draft={d} set={set}

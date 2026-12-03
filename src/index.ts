@@ -22,6 +22,7 @@ import { callChat, readLoreskillLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile, markPluginInstance } from './log.js'
 import { createRecallTracker, wireDistillReminder, wireRecall } from './recall.js'
 import { preloadLocalEmbedder, resetLocalEmbedder, disposeLocalEmbedder, localEmbedStatus } from './local-embed.js'
+import { projectAll } from './project.js'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 
@@ -94,6 +95,7 @@ export function apply(ctx: Context, patchConfig: Config) {
     getUser: () => state.user,
     locked,
     repo,
+    getProjection: () => lastProjection,
     /** 稀疏化：只保留与「默认+patch」基线不同的键——避免全量快照吞掉未来 patch 更新（顾问审核修正版） */
     sparseUser: (user: Partial<Config>) => {
       const baseline = composeConfig({} as Partial<Config>, patch)
@@ -164,8 +166,35 @@ export function apply(ctx: Context, patchConfig: Config) {
       }
     }).catch(() => undefined)
   }
+  // 原生投影循环（beta.29）：仓→native 技能目录单向同步。签名驱动——
+  // 名字/SKILL.md mtime/scope/workspace/cliMtime 任一变化才真跑投影；
+  // 覆盖全部变更源：工具动作、auto-distill、手动编辑、git pull（外部变更
+  // 靠 15s 轮询收敛，不追即时——投影不是热路径）。
+  let projectSig = ''
+  let projecting = false
+  let lastProjection: unknown = undefined
+  const projectSync = async (): Promise<void> => {
+    if (!state.config.projectNative || projecting) return
+    projecting = true
+    try {
+      const entries = await repo.list()
+      const sig = entries.map(e => e.name + '@' + e.mtimeMs + ':' + (e.scope ?? '') + ':' + (e.workspace ?? '') + ':' + e.cliMtimeMs).join('|')
+      if (sig === projectSig) return
+      projectSig = sig
+      lastProjection = await projectAll(entries, { workspaceEnabled: state.config.projectWorkspace })
+    } catch (e) {
+      logEvent('warn', 'project.error', { error: String(e).slice(0, 200) })
+    } finally {
+      projecting = false
+    }
+  }
+
   refreshPromptEntries()
-  const indexTimer = setInterval(refreshPromptEntries, 15000)
+  void projectSync()
+  const indexTimer = setInterval(() => {
+    refreshPromptEntries()
+    void projectSync()
+  }, 15000)
 
   /** 单行截断描述（索引行用） */
   const oneLine = (s: string, cap: number): string => {
