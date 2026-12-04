@@ -222,7 +222,7 @@ export function LoreSkillPage() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               {s.hasCli && <span className='skc-badge-cli' title={s.cliCmd ?? 'scripts/cli.py'}>{'⚡ CLI'}</span>}
               {s.scope === 'workspace' && <span className='skc-badge-ws' title={s.workspace ?? ''}>{'◈ 工作区'}</span>}
-              {(s.loadCount ?? 0) > 0 && <span className='skc-badge-load' title={s.lastLoadedAt !== undefined ? '最近加载：' + s.lastLoadedAt : '累计加载次数（tools/result 观测原生 skill 调用计数）'}>{'↻ 加载 ' + s.loadCount}</span>}
+              {(s.loadCount ?? 0) > 0 && <span className='skc-badge-load' title={s.lastLoadedAt !== undefined ? '最近加载：' + s.lastLoadedAt : '累计加载次数（扫描会话日志统计，含 agent 调用与用户直调）'}>{'↻ 加载 ' + s.loadCount}</span>}
               {s.status !== undefined && s.status !== '' && <span className='skc-badge-status'>{s.status}</span>}
             </span>
           </div>

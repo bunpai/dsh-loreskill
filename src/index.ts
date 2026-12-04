@@ -5,7 +5,7 @@
  *   会话 → 会话内 agent 亲手撰写（它就是最好的作者，无需独立沉淀模型）
  *   → loreskill save → ~/.dsh/loreskill/repo/（git 真相源，versions/ 归档）
  *   → 投影同步 → 原生技能目录（~/.dsh/skills 或 <项目>/.dsh/skills）
- *   → 原生 catalog 收录 → 模型原生加载 → usage 计数（tools/result 观测）。
+ *   → 原生 catalog 收录 → 模型原生加载 → usage 计数（会话日志扫描，双路径）。
  *
  * v3.0 删除：沉淀模型链（distillProvider/Model、config.yaml 回退）、
  * embedding 全链（本地/远端向量、embed-worker、300MB onnxruntime 依赖）、
@@ -25,7 +25,7 @@ import { wireApi } from './api.js'
 import { composeConfig, readUserConfigSync } from './user-config.js'
 import { logEvent, logFile, markPluginInstance } from './log.js'
 import { wireDistillReminder } from './reminder.js'
-import { wireUsageCounter } from './usage.js'
+import { scanUsage } from './usage.js'
 import { projectAll } from './project.js'
 import { readFileSync } from 'node:fs'
 
@@ -92,9 +92,12 @@ export function apply(ctx: Context, patchConfig: Config) {
     hasTool,
   })
 
-  // 原生加载计数（v3.0）：tools/result 观测 skill 工具调用，
-  // 仓内技能被原生加载一次记一次——面板「加载次数」的数据源。
-  const disposeUsage = wireUsageCounter(ctx, { repo })
+  // 加载计数（v3.1）：照 dsh-context 方式扫描会话日志——agent 调 skill 工具
+  // 与用户直调 /name 两条路径全覆盖，不依赖任何事件钩子。启动扫一次 +
+  // 10 分钟间隔 + 面板读取过期重扫（api.ts 侧触发）。增量水印，后台异步。
+  const runUsageScan = (): void => { void scanUsage(state.config.sessionsDir) }
+  runUsageScan()
+  const usageTimer = setInterval(runUsageScan, 10 * 60 * 1000)
 
   // 原生投影循环：仓→native 技能目录单向同步。签名驱动——
   // 名字/SKILL.md mtime/scope/workspace/cliMtime 任一变化才真跑投影；
@@ -158,9 +161,9 @@ export function apply(ctx: Context, patchConfig: Config) {
   console.info('[dsh-loreskill] loaded（api: ' + (api.mounted ? 'mounted' : 'pending') + '）')
   return () => {
     clearInterval(indexTimer)
+    clearInterval(usageTimer)
     disposeTool()
     disposeReminder()
-    disposeUsage()
     disposeSection()
   }
 }

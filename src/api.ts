@@ -19,7 +19,7 @@ import { SkillRepo, expandHome } from './repo.js'
 import { listSessions } from './session.js'
 import { sanitizeUserConfig, userConfigPath, writeUserConfigSync } from './user-config.js'
 import { logEvent, readLogTail, logFile } from './log.js'
-import { readUsage } from './usage.js'
+import { readUsage, usageScanIfStale } from './usage.js'
 
 interface WebServerLike {
   register?: (route: { kind: string; path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }) => (() => void) | void
@@ -107,6 +107,8 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
           const view = url.searchParams.get('view')
           if (req.method === 'GET' && view === 'list') {
             const config = hooks.getConfig()
+            // 过期则后台重扫会话日志（不阻塞本次响应——下轮刷新拿新数）
+            usageScanIfStale(config.sessionsDir)
             const usage = await readUsage()
             const skills = (await hooks.repo.list()).map(s => ({
               name: s.name, description: s.description,
@@ -116,6 +118,8 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               ...(s.workspace === undefined ? {} : { workspace: s.workspace }),
               ...(s.hasCli ? { cliCmd: 'python3 ' + path.join(s.dir, 'scripts', 'cli.py') } : {}),
               loadCount: usage[s.name]?.count ?? 0,
+              agentLoads: usage[s.name]?.agentLoads ?? 0,
+              userLoads: usage[s.name]?.userLoads ?? 0,
               ...(usage[s.name]?.lastLoadedAt === undefined ? {} : { lastLoadedAt: usage[s.name].lastLoadedAt }),
             }))
             const proj = hooks.getProjection?.()

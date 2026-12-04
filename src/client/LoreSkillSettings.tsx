@@ -135,7 +135,7 @@ export function LoreSkillSettings() {
   const d = draft
   return <section className='sc-settings'><style>{styles}</style>
     <h2>LoreSkill</h2>
-    <p>LoreSkill 是会话沉淀管线：agent 在会话里亲手撰写可复用经验存入共享仓（git 版本管理），仓单向投影到 DSH 原生技能目录进 catalog——模型原生选用，加载次数由插件经 tools/result 观测计数。</p>
+    <p>LoreSkill 是会话沉淀管线：agent 在会话里亲手撰写可复用经验存入共享仓（git 版本管理），仓单向投影到 DSH 原生技能目录进 catalog——模型原生选用，加载次数由插件扫描会话日志统计（agent 调用与用户直调双路径）。</p>
     <div className='sc-card'>
       <fieldset>
         <legend>技能仓</legend>

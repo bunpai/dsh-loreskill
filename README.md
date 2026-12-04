@@ -1,6 +1,6 @@
 # dsh-loreskill
 
-DSH 插件：会话沉淀管线——agent 在会话里亲手撰写可复用经验（技能），存入 git 版本管理的共享仓，仓单向投影进 DSH 原生技能目录进 catalog，模型原生选用；加载次数由插件经 tools/result 观测原生 skill 调用计数。
+DSH 插件：会话沉淀管线——agent 在会话里亲手撰写可复用经验（技能），存入 git 版本管理的共享仓，仓单向投影进 DSH 原生技能目录进 catalog，模型原生选用；加载次数由插件扫描会话日志计数（agent 工具调用与用户直调双路径全覆盖）。
 
 ## 架构（v3.0）
 
@@ -10,7 +10,7 @@ DSH 插件：会话沉淀管线——agent 在会话里亲手撰写可复用经�
   → loreskill action=save → 共享仓 <repoDir>/<name>/SKILL.md（git 自动 commit）
   → 投影器复制进原生技能目录（~/.dsh/skills 或项目 .dsh/skills）
   → 原生 catalog 出现该技能 → 模型按 description 自行选用
-  → 原生 skill 工具调用 → tools/result 事件 → usage.json 计数 → 面板「加载次数」
+  → 原生 skill 工具调用 / 用户 /name 直调 → 会话日志记录 → usage.json 计数 → 面板「加载次数」
 ```
 
 v3.0 的减法（相对 v2）：
@@ -43,9 +43,11 @@ v2.0 已有的减法（相对 v1）：召回注入、BM25/向量检索、prompt 
 
 事件驱动：观测 tools/result 里 bash/run_code/edit/write 成功次数（验证通过的输出双倍计分），累计够 `distillReminderMinWork`（默认 3）且距上次提醒超过 `distillReminderTurns` 轮（默认 10）时，在下一条真实用户消息前注入一次提醒。agent 沉淀（save）后计数清零。`distillReminderTurns=0` 关闭。
 
-## 加载计数
+## 加载计数（v3.1 日志扫描）
 
-tools/result 观测原生 skill 工具调用（exec.name='skill'，arguments.name 命中仓内技能名）→ 写 `<DSH_HOME>/loreskill/usage.json`（{name: {count, lastLoadedAt}}）→ 面板技能行显示「↻ 加载 N」徽标与「累计加载」统计卡。进程内 mutex 串行化读-改-写，失败静默不炸 turn。
+照 dsh-context 的计数方式：扫描 `<sessionsDir>` 全部会话日志（session.v*.jsonl[.zstd]，多帧 zstd 逐帧解压），两条加载路径全覆盖——`tool/call name='skill'` 计 agentLoads（agent 自主加载），`source.kind='skill-invocation'` 计 userLoads（用户 /name 直调）。结果写 `<DSH_HOME>/loreskill/usage.json`（{name: {count, agentLoads, userLoads, lastLoadedAt}}，时间为事件真实时间戳）→ 面板技能行显示「↻ 加载 N」徽标。
+
+增量扫描：每文件记录 {size, mtimeMs, linesProcessed} 水印——size+mtime 不变跳过，变化则只解析新行；fork 会话复制的父会话事件用 callId/message-id 全局去重（seen 集封顶 20000 FIFO）。扫描状态存 usage-scan-state.json（机器本地）。触发时机：插件启动一次 + 10 分钟间隔 + 面板读取过期重扫（60s 节流）。全量首扫后台异步（本机 800+ 会话约 10s 一次性），重扫毫秒级。一切异常静默——计数是增强，绝不炸 turn。
 
 ## 版本控制（git 集成）
 

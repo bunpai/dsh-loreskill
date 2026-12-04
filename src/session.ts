@@ -234,7 +234,7 @@ function partsText(parts: unknown): string {
 
 /** 读出会话日志全部行：.zstd 逐帧整解压（原生）或 CLI 回退；普通文件直读。
  *  大文件内存峰值 ≈ 解压后大小——distill 是低频操作，可接受；扫描路径不吃这个成本。 */
-async function readSessionLines(file: string): Promise<string[]> {
+export async function readSessionLines(file: string): Promise<string[]> {
   if (file.endsWith('.zstd') && typeof zstdDecompressSync === 'function') {
     const compressed = await readFile(file)
     return decompressZstdBuffer(compressed).toString('utf8').split('\n')

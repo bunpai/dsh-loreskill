@@ -3,7 +3,7 @@
 // （distill/similars/merge 已删——成稿由会话内 agent 亲手撰写，合并靠 save+delete）
 import { executeAction } from '../lib/tool.js'
 import { SkillRepo } from '../lib/repo.js'
-import { readUsage, wireUsageCounter } from '../lib/usage.js'
+import { readUsage, scanUsage } from '../lib/usage.js'
 import { mkdtempSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -67,16 +67,62 @@ const entries = await repo.list()
 const st = entries.find(e => e.name === 'scope-test')
 chk('scope 标签落盘', st?.scope === 'workspace')
 
-// 8. usage 计数集成（wireUsageCounter mock ctx）
-let handler = null
-const ctx = { on: (ev, fn) => { if (ev === 'tools/result') handler = fn; return () => { handler = null } } }
-wireUsageCounter(ctx, { repo })
-handler({ name: 'skill', arguments: { name: 'scope-test' } }, { isError: false })
-handler({ name: 'skill', arguments: { name: 'not-in-repo' } }, { isError: false })
-await new Promise(res => setTimeout(res, 1200))
-const u = await readUsage()
-chk('usage 仓内技能计数', u['scope-test']?.count === 1)
-chk('usage 非仓内技能不计', u['not-in-repo'] === undefined)
+// 8. usage 日志扫描计数（v3.1）：双路径 + 增量 + fork 去重 + 坏行容错
+import { writeFileSync, appendFileSync } from 'node:fs'
+import * as nodeZlib from 'node:zlib'
+const zstdCompressSync = nodeZlib.zstdCompressSync
+function mkSess(ws, sid, lines, zstd) {
+  const dir = join(sessDir, ws, sid)
+  mkdirSync(dir, { recursive: true })
+  const body = lines.map(l => JSON.stringify(l)).join('\n') + '\n'
+  if (zstd && typeof zstdCompressSync === 'function') {
+    writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(body, 'utf8')))
+  } else {
+    writeFileSync(join(dir, 'session.v4.jsonl'), body)
+  }
+  return dir
+}
+const hdr = { type: 'session', version: 4, id: 's1', createdAt: 1, cwd: '/x' }
+// 会话 A：agent 路径两条 + 用户路径一条 + 噪音
+mkSess('ws1', 'session-aaaa', [
+  hdr,
+  { type: 'user/message', data: { content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } } },
+  { type: 'tool/call', data: { turn: 1, step: 1, callId: 'c1', name: 'skill', arguments: '{"name":"skill-alpha"}' } },
+  { type: 'tool/result', data: { message: { content: [], source: { kind: 'tool' } } } },
+  { type: 'tool/call', data: { turn: 2, step: 1, callId: 'c2', name: 'skill', arguments: { name: 'skill-beta' } } },
+  { type: 'user/message', data: { id: 'm1', content: [], source: { kind: 'skill-invocation', name: 'skill-alpha', form: 'instructions' } } },
+  { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '这行提到 skill 但不是加载事件' }] } } },
+  { type: 'tool/call', data: { turn: 3, step: 1, callId: 'c3', name: 'bash', arguments: '{"command":"ls"}' } },
+], true)
+// 会话 B：fork 复制了 A 的事件（相同 callId/message id）+ 自己新的一次
+mkSess('ws1', 'session-bbbb', [
+  hdr,
+  { type: 'tool/call', data: { turn: 1, step: 1, callId: 'c1', name: 'skill', arguments: '{"name":"skill-alpha"}' } },
+  { type: 'user/message', data: { id: 'm1', content: [], source: { kind: 'skill-invocation', name: 'skill-alpha', form: 'instructions' } } },
+  { type: 'tool/call', data: { turn: 5, step: 1, callId: 'c9', name: 'skill', arguments: '{"name":"skill-gamma"}' } },
+], false)
+// 会话 C：坏行容错
+const dirC = mkSess('ws2', 'session-cccc', [hdr], false)
+appendFileSync(join(dirC, 'session.v4.jsonl'), 'not-json{{{\n' + JSON.stringify({ type: 'tool/call', data: { turn: 1, step: 1, callId: 'c10', name: 'skill', arguments: '{"name":"skill-delta"}' } }) + '\n')
+
+await scanUsage(sessDir)
+const u1 = await readUsage()
+chk('agent 路径计数（字符串 arguments）', u1['skill-alpha']?.agentLoads === 1)
+chk('agent 路径计数（对象 arguments）', u1['skill-beta']?.agentLoads === 1)
+chk('用户路径计数', u1['skill-alpha']?.userLoads === 1)
+chk('总计数合并', u1['skill-alpha']?.count === 2)
+chk('fork 复制不双计（c1/m1 去重）', (u1['skill-alpha']?.count ?? 0) === 2)
+chk('fork 新增计数', u1['skill-gamma']?.count === 1)
+chk('坏行容错且后续命中', u1['skill-delta']?.count === 1)
+chk('噪音行不计（bash 工具）', u1['bash'] === undefined)
+
+// 8b. 增量扫描：追加一行后重扫只计新增
+appendFileSync(join(sessDir, 'ws1', 'session-aaaa', 'session.v4.jsonl.zstd') , '')  // zstd 不可追加——改用 plain 会话验证增量
+appendFileSync(join(dirC, 'session.v4.jsonl'), JSON.stringify({ type: 'tool/call', data: { turn: 2, step: 1, callId: 'c11', name: 'skill', arguments: '{"name":"skill-delta"}' } }) + '\n')
+await scanUsage(sessDir)
+const u2 = await readUsage()
+chk('增量扫描计新增', u2['skill-delta']?.count === 2)
+chk('增量不重计旧行', u2['skill-alpha']?.count === 2)
 
 console.log('RESULT:', pass, 'pass,', fail, 'fail')
 process.exit(fail > 0 ? 1 : 0)
