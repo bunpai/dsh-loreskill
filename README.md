@@ -307,6 +307,10 @@ beta.20 起插件更名 **dsh-loreskill**（工具名 `loreskill`，仓 github.c
 
 ## 安装
 
+### 安装时 pnpm 提示 ignored build scripts？
+
+可安全忽略。实测验证（v1.0.0 干净环境）：`onnxruntime-node` 自带各平台预编译二进制无需 postinstall；`sharp` 仅图像任务使用而本地向量引擎是纯文本 feature-extraction，从不 import 它（且引擎整体隔离在子进程，即便加载失败也不污染宿主）。模型随包分发（models/ 目录），首次使用无需联网下载。
+
 ### 从 GitHub 安装（推荐，跨机器）
 
 在目标机器的某个 profile 里（以 headless 为例；desktop 走 GUI 插件管理）：
