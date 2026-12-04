@@ -10,6 +10,12 @@ system prompt 索引，agent 看见了按需 load 正文；仓大时超出部分
 
 对齐 qwenpaw 的"skill 仓库"路线：不写 LLM 代理配置，只做技能目录 + 遥测闭环。
 
+## v1.0 正式版变更
+
+- **主动召回（recallInject）默认关闭**：beta.29 原生投影后技能进入 DSH 原生 catalog，模型原生加载，召回指针注入冗余。保留全部代码与配置，投影关闭（projectNative=false）的场景可手动开回。
+- **system prompt 索引（promptIndexMaxSkills）默认 0**：同上，索引注入冗余。降级为单行「先 search 再答」引导。投影关闭时可手动调大恢复。
+- 兼容性承诺：配置面、仓格式（SKILL.md+frontmatter+versions/）、loreskill 工具动作签名向后兼容；`retrieval=keyword` 按 bm25 处理的旧 shim 继续保留。
+
 ## 机制
 
 - 注册一个 `loreskill` 工具，8 个 action（见下表）
