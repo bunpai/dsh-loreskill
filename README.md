@@ -1,139 +1,134 @@
 # dsh-loreskill
 
-DSH 插件：把 agent 会话沉淀成可复用技能（SKILL.md），git 版本管理，并自动投影进 DSH 原生技能目录——技能的**查找与加载完全由原生 catalog 接管**，本插件只做写侧管线。
+DSH 插件：会话沉淀管线——agent 在会话里亲手撰写可复用经验（技能），存入 git 版本管理的共享仓，仓单向投影进 DSH 原生技能目录进 catalog，模型原生选用；加载次数由插件经 tools/result 观测原生 skill 调用计数。
 
-## 架构（v2.0 极简版）
+## 架构（v3.0）
 
 ```
-~/.dsh/loreskill/repo/          ← git 真相源（沉淀管线输出、versions/vN 归档、碎片合并）
-        │  projectAll() 15s 周期投影
-        ▼
-scope:global     → ~/.dsh/skills/<name>/SKILL.md
-scope:workspace  → <绑定项目>/.dsh/skills/<name>/SKILL.md
-        │  DSH 原生发现机制自动收录
-        ▼
-native catalog → 模型自己调 skill 工具 → dsh-context 自动统计使用
+会话工作 → （体内反思提醒：完成验证够份量时提醒一次）
+  → agent 亲手撰写 SKILL.md（它亲历会话，是最好的作者）
+  → loreskill action=save → 共享仓 <repoDir>/<name>/SKILL.md（git 自动 commit）
+  → 投影器复制进原生技能目录（~/.dsh/skills 或项目 .dsh/skills）
+  → 原生 catalog 出现该技能 → 模型按 description 自行选用
+  → 原生 skill 工具调用 → tools/result 事件 → usage.json 计数 → 面板「加载次数」
 ```
 
-v1.x 时代的自建召回/索引/加载链路（BM25 主动召回注入、prompt.index 技能索引、list/search/load 动作、inject_count 遥测）已物理删除——原生投影链路验证可用后，自建链路是纯重复。历史细节见 git 历史（v1.0.0 tag）。
+v3.0 的减法（相对 v2）：
+- **沉淀模型链整体删除**（distillProvider/Model、config.yaml 回退、chatViaDshLlm）——会话内 agent 亲历上下文且看得见原生 catalog 既有技能，比体外裁判写得好；也省掉一整套端点/key/模型配置。
+- **自动碎片合并机械删除**（similars/merge 动作、embedding/Jaccard 相似度检测、enrichTriggers 富化、onnxruntime/transformers.js 依赖与 24MB 模型）——合并交给会话 agent 的判断力：亲手融合两版正文后 `save(overwrite 幸存者)` + `action=delete 被吸收者`。防碎片靠工具描述与反思提醒里的提示条款。
+- **distill 动作删除**——save 就是全部；需要参考历史会话时 agent 自己 transcript 读完亲手写。
+
+v2.0 已有的减法（相对 v1）：召回注入、BM25/向量检索、prompt 索引——全部由「仓投影进原生 catalog」取代，模型原生选用技能。
 
 ## 工具动作（loreskill）
 
-| action | 说明 |
-|---|---|
-| `sessions` | 列最近 DSH 会话（id/时间/cwd/大小） |
-| `transcript` | 浓缩会话日志（name=id 前缀或 last） |
-| `save` | 手写技能入库（name+body，body 含 frontmatter）——agent 亲历的会话自己写最准 |
-| `distill` | 调沉淀模型自动成稿入库（name+session+instruction）——适合没亲历的长会话 |
-| `crystallize` | 为技能脚手架 scripts/cli.py（固定命令固化） |
-| `scope` | 切换技能 global ↔ workspace 标签 |
-| `similars` | 扫描仓内相似技能对（防碎片） |
-| `merge` | LLM 合并两个碎片技能（name=幸存者 absorb=被吸收者） |
+| action | 用途 |
+| --- | --- |
+| `sessions` | 列出近期 DSH 会话（id/时间/cwd/大小），可 `k` 控制条数 |
+| `transcript` | 提取会话压缩摘要（USER/ASSISTANT/CALLS/TOOL-ERR），`name` 传会话 id 前缀或 `last` |
+| `save` | 沉淀技能入仓：`name` + `body`（完整 SKILL.md 含 frontmatter）。重名需 `overwrite=true`（旧版归档 versions/vN） |
+| `crystallize` | 为技能生成 scripts/cli.py 脚手架（幂等）——把固定命令固化成 CLI |
+| `scope` | 切换技能 global ↔ workspace 标签（workspace 需绑定工作区路径） |
+| `delete` | 删除技能：移入 `<repoDir>/.trash/<name>-<时间戳>/` 可恢复。配合 save(overwrite) 完成手工碎片合并 |
 
-写侧约定：save/distill 时写 description 要**能力先行**（"批量读取 xlsx 画分布直方图的流程，实例为字符常规检测"而非"字符常规检测数据画图"）——原生 catalog 检索命中面取决于它。用户纠正过的实践用 `overwrite=true` 更新既有技能（旧版自动归档 versions/vN），不要另起新技能。
+## 碎片合并（人工 flow）
 
-## 碎片合并
+仓里出现两个同主题技能时（agent 在原生 catalog 与面板都能看见）：
 
-沉淀入库前自动与既有技能算语义相似度（cosine，阈值 dedupeThreshold 默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）——命中则 LLM 融合两版正文并入既有技能（versions/ 归档可回滚），防止同一主题越攒越多。引擎解析顺序：内置子进程引擎（懒加载）→ 远端后备（配置 embeddingBaseURL/Model 才启用）→ Jaccard 词汇重叠兜底（弱）。存量碎片用 `similars`+`merge` 手动清理。
+1. 亲手融合两版正文（know-how 并集、历史教训并集），取舍后写成一版
+2. `loreskill action=save name=<幸存者> overwrite=true body=<融合版>`
+3. `loreskill action=delete name=<被吸收者>`（进 .trash，可恢复）
 
 ## 体内沉淀反思提醒
 
-工分制事件驱动：观测到 bash/edit/write 等干活工具成功 +1 分，输出含验证通过信号再 +1；攒够 distillReminderMinWork（默认 3）且距上次提醒满 distillReminderTurns（默认 10）轮，在下一轮用户消息注入反思提醒（"刚才这段有没有值得沉淀的？"）。loreskill save/distill 成功后清零——沉淀过的会话不会重复提醒。distillReminderTurns=0 关闭。
+事件驱动：观测 tools/result 里 bash/run_code/edit/write 成功次数（验证通过的输出双倍计分），累计够 `distillReminderMinWork`（默认 3）且距上次提醒超过 `distillReminderTurns` 轮（默认 10）时，在下一条真实用户消息前注入一次提醒。agent 沉淀（save）后计数清零。`distillReminderTurns=0` 关闭。
 
-## 沉淀模型
+## 加载计数
 
-设置 → LoreSkill 里从 DSH 模型目录选 provider/model（推荐）；未配置时回退读 ~/.skillclaw/config.yaml 的 llm 段（api_base/model/api_key/api_mode）。API key 解析链：apiKey 直给 → 环境变量 → ~/.dsh/.credentials.yaml refs 段。
+tools/result 观测原生 skill 工具调用（exec.name='skill'，arguments.name 命中仓内技能名）→ 写 `<DSH_HOME>/loreskill/usage.json`（{name: {count, lastLoadedAt}}）→ 面板技能行显示「↻ 加载 N」徽标与「累计加载」统计卡。进程内 mutex 串行化读-改-写，失败静默不炸 turn。
 
 ## 版本控制（git 集成）
 
-repoDir 是 git 仓时，save/distill/merge/scope/crystallize 成功后自动提交（gitCommit 配置，默认开）。仓未 init 时静默跳过。overwrite 更新先归档旧版到 versions/v<N+1>/ 再写新版——任何时候可回滚。
+仓在 git 仓库内时（向上 ≤3 层），save/crystallize/scope/delete 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。overwrite 时旧版 SKILL.md 先归档 `versions/v<N+1>/` 再覆写。
 
 ## 面板与设置
 
-左栏全局图标打开技能仓面板：技能列表（scope 徽标/资源/CLI 徽标）、沉淀日志页（时间线：沉淀动作/CLI 固化/演化事件）。设置 → LoreSkill：技能仓/碎片查重/会话沉淀/沉淀模型/反思提醒五组，全部 GUI 可改（用户层 ~/.dsh/loreskill/settings.json 最高优先，patch 仅作初始值）。
+- 全局面板（左栏沉积岩图标）：技能全景（hero + 卡片行 + ⚡CLI/◈工作区/↻加载 徽标）、沉淀日志页签（时间线）
+- 设置卡片（设置 → LoreSkill）：12 个配置键白话分组；「复制诊断信息」一键导出排障包
+- 数据通道：host 半 `/api/dsh-loreskill`（?view=list|load|log|settings|diag）
 
 ## 配置键
 
 | 键 | 默认 | 说明 |
-|---|---|---|
-| enabled | true | 总开关 |
-| repoDir | ~/.dsh/loreskill/repo | 技能仓路径 |
-| sessionsDir | ~/.dsh/sessions | 会话日志目录 |
-| topK | 5 | sessions 动作返回条数 |
-| maxTranscriptChars | 16000 | transcript 浓缩字符上限 |
-| rescanIntervalMs | 10000 | 仓目录重扫间隔 |
-| evolveLog | 空 | 外部演化日志路径（可选，面板时间线用） |
-| distillProvider/distillModel | 空 | 沉淀模型（DSH 目录路由） |
-| distillReminderTurns | 10 | 反思提醒最小轮间隔（0=关） |
-| distillReminderMinWork | 3 | 反思提醒触发工分 |
-| enrichTriggers | true | save 时 LLM 生成触发短语注入正文（扩原生检索命中面） |
-| gitCommit | true | 写操作后自动 git 提交 |
-| dedupeThreshold | 0.80 | 碎片合并余弦阈值 |
-| localEmbeddingModel | Xenova/bge-small-zh-v1.5 | 内置向量模型（已打包 24MB；引擎需 opt-in 装 transformers，见安装节） |
-| localEmbeddingMirror | 空 | 自定义模型下载镜像（如 https://hf-mirror.com/） |
-| embeddingBaseURL/embeddingModel/embeddingApiKeyEnv | 空 | 远端向量后备（opt-in） |
-| projectNative/projectWorkspace | 空 | 额外投影目标目录（高级） |
+| --- | --- | --- |
+| enabled | true | 关闭后 agent 不再看到 loreskill 工具 |
+| repoDir | ~/.dsh/loreskill/repo | 共享仓 skills 目录 |
+| topK | 5 | sessions 默认返回条数 |
+| rescanIntervalMs | 10000 | 仓目录重扫缓存间隔 |
+| sessionsDir | ~/.dsh/sessions | 会话 jsonl 目录 |
+| maxTranscriptChars | 16000 | transcript 摘要长度上限 |
+| evolveLog | 空 | 上游 SkillClaw 演化记录文件（可选） |
+| distillReminderTurns | 10 | 反思提醒最小轮间隔（0=关闭） |
+| distillReminderMinWork | 3 | 提醒工作量门槛（验证通过双倍计分） |
+| gitCommit | true | 沉淀后自动 git commit |
+| projectNative | true | 投影到原生技能目录 |
+| projectWorkspace | true | workspace 技能投影到项目 .dsh/skills |
 
 ## 安装
 
 ### 从 GitHub 安装（推荐，跨机器）
 
-```bash
-dsh plugin --profile <profile名> add 'github:bunpai/dsh-loreskill#v2.0.1'
+```
+dsh plugin --profile <profile> add github:bunpai/dsh-loreskill#v3.0.0
 ```
 
-add 会自动写 dsh.profile.bundles 并装好依赖——重启 DSH 生效。
-
-**零运行时依赖**（v2.0.1 起）：@huggingface/transformers 移为 optional peer，安装过程无任何构建脚本（pnpm v11 的 ERR_PNPM_IGNORED_BUILDS 硬失败根治），插件本体纯 JS 即装即用。
-
-### 启用语义碎片查重（可选增强）
-
-不装也能用——碎片查重退 Jaccard 词汇重叠（弱但有效）。要完整语义查重（cosine 0.80 阈值合并）：
-
-```bash
-mkdir -p ~/.dsh/loreskill/embed-deps && cd ~/.dsh/loreskill/embed-deps && npm init -y && npm install @huggingface/transformers
-```
-
-worker 解析链：插件自身 node_modules（dev/link 安装）→ embed-deps 目录 → 都缺失则引擎不可用。模型文件（bge-small-zh 24MB）已随插件打包无需下载；自定义模型才需要网络（可配 localEmbeddingMirror 镜像）。实测：冷启约 150ms（bundled），热推理约 2ms。
+add 会自动写 dsh.profile.bundles 并装好依赖。重启后生效（新 bundle 无热路径）。
 
 ### 本地开发安装
 
-```bash
-dsh plugin --profile <profile名> add 'link:/Users/baozipai/dsh/插件/dsh-loreskill'
+```
+dsh plugin --profile <profile> add link:/path/to/dsh-loreskill
 ```
 
-link: 安装时改代码后 `node scripts/build.mjs` + 重启即生效。
+link: 安装改码后 `node scripts/build.mjs` + 重启即生效。typescript 不在本包时设 `DSH_BUILD_DEP_TYPESCRIPT=<某 node_modules/typescript 路径>`。
 
-### 从 v1.x 升级
+### 从 v2.x 升级
 
-v2.0 是 breaking change：召回/索引/加载链路已删，技能查找加载由原生 catalog 接管。升级后确认 repoDir 投影生效（~/.dsh/skills/ 下应出现仓内技能）；settings.json 里的死键（retrieval/recallInject/statsFile 等）会被自动剥离无需手动清理。
+直接 add 新版即可。用户层 settings.json 里的 v2 死键（distillProvider/embedding*/dedupeThreshold 等 9 个）会被白名单校验静默忽略——建议手动删掉保持整洁。v1 时代的 `skill_stats.json` 不再使用，计数迁到 `usage.json`（重新从零计）。
 
 ## 跨平台（Windows / Linux / macOS）
 
-- 会话 zstd 解压优先 node:zlib 内置（无外部 zstd 依赖）
-- 原子写全部 tmp+rename 带重试（Windows AV 文件锁）
-- 内置向量引擎跑在独立子进程（ELECTRON_RUN_AS_NODE）——onnxruntime 原生库与宿主 Electron 隔离，宿主崩溃不相互传染
-- 无 pnpm install 时 onnxruntime-node 是可选依赖：引擎不可用自动退 Jaccard，插件其余功能不受影响
+- 会话 jsonl 解压优先 node:zlib 内置 zstd（多帧流式），zstd CLI 仅兜底；windowsHide 全配
+- 原子写全部 tmpName+renameRetry（Windows AV 锁重试 3×100ms）
+- expandHome 支持 `~` 与 `~` 两种分隔；workspace 绑定路径比较时 win32 大小写不敏感、反斜杠归一
 
 ## 已知坑（实测踩过）
 
-- cordis.patch.yml 的 config 分层是**整体替换**不是深合并
-- 工具返回值里任何字段 undefined 都会被宿主 lossless-JSON 校验拒收——条件展开
-- run_code 环境里 \n 会被 JSON 层变成真换行截断模板字符串——写脚本文件执行
-- DSH web token 每次启动随机；ego-browser 对 127.0.0.1 不通但 localhost 通
-- macOS 重启清 /tmp——回归测试必须入仓 tests/ 目录，/tmp 只放一次性探针
+- cordis.patch.yml 的 config 是分层整体替换不是深合并——同 id 多条目后者全量覆盖
+- run_code 内嵌脚本：`\n` 在模板串里变真换行、`${}` 撞插值——一律写脚本文件再执行
+- lossless-JSON：工具返回值含 undefined 字段会被拒收——全部条件展开
+- pnpm install 输出管道 tail 可能假挂——看实质产物（node_modules 软链）判断完成
+- edit 工具返回 {path,before,after} 无 operation 字段——成败看 after 是否含新文本
 
 ## 测试
 
-```bash
-node tests/audit-imports.mjs   # transpile-only 构建的引用完整性审计（必跑）
-node tests/project.mjs         # 投影管线 23 项
-node tests/smoke-v2.mjs        # 工具动作面端到端 7 项
+```
+node tests/smoke-v3.mjs      # 动作面集成冒烟（save/crystallize/scope/delete/usage 计数）
+node tests/project.mjs       # 原生投影器（23 项）
+node tests/audit-imports.mjs # 模块 import 审计（transpile-only 构建的引用错误兜底）
 ```
 
-## 目录布局
+教训纪律：测试必须在仓里用相对路径（../lib/xxx.js）——macOS 重启清 /tmp，历史 /tmp 回归套件曾一次全灭。
 
-~/.dsh/loreskill/{repo/, settings.json, logs/loreskill.jsonl}；日志 JSONL 含 plugin.load 横幅与工具调用记录（src 字段区分 plugin 实例与 direct 测试），轮转只留一代。
+## 目录布局（数据面）
+
+```
+~/.dsh/loreskill/
+  repo/          # 共享仓（git）
+  usage.json     # 加载计数
+  settings.json  # 用户层配置（最高优先）
+  logs/          # 插件日志 loreskill.jsonl（轮转）
+```
 
 ## License
 

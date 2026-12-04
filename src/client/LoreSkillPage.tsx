@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-interface SkillRow { name: string; description: string; resources: string[]; status?: string; hasCli: boolean; cliCmd?: string; scope?: string; workspace?: string }
+interface SkillRow { name: string; description: string; resources: string[]; status?: string; hasCli: boolean; cliCmd?: string; scope?: string; workspace?: string; loadCount?: number; lastLoadedAt?: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
 interface LogPayload { sessions: number; skills: number; cliCount: number; timeline: TimelineEvent[] }
 interface ProjectionConflict { skill: string; targetRoot: string; reason: string }
@@ -30,7 +30,7 @@ const CSS = [
 '.skc-title-row h2{letter-spacing:-.025em;margin:0;font-size:22px;line-height:1.2}',
 '.skc-sub{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;margin:6px 0 0;font-size:11.5px;line-height:1.5}',
 '.skc-sub code{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-primary);background:color-mix(in srgb, var(--dsw-alias-label-secondary) 12%, transparent);border-radius:5px;padding:0 5px;font-size:10.5px}',
-'.skc-stats{grid-template-columns:repeat(4,minmax(92px,max-content));align-self:start;gap:7px;margin:0;display:grid;justify-content:end}',
+'.skc-stats{grid-template-columns:repeat(5,minmax(84px,max-content));align-self:start;gap:7px;margin:0;display:grid;justify-content:end}',
 '.skc-stat{border:1px solid color-mix(in srgb, var(--skc-violet) 13%, var(--dsw-alias-border-l2));background:color-mix(in srgb, var(--dsw-alias-bg-layer-1) 72%, transparent);border-radius:10px;min-width:0;padding:8px 10px 7px}',
 '.skc-stat dt{color:var(--dsw-alias-label-secondary);white-space:nowrap;font-size:9px}',
 '.skc-stat dd{font-variant-numeric:tabular-nums;margin:2px 0 0;font-size:20px;font-weight:720;line-height:1.1}',
@@ -52,6 +52,7 @@ const CSS = [
 '.skc-tag{color:var(--dsw-alias-label-secondary);border:var(--lc-line-fine,1px solid var(--dsw-alias-border-l2));white-space:nowrap;border-radius:4px;padding:0 6px;font-size:10px;line-height:1.6}',
 '.skc-badge-cli{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 55%, transparent);background:color-mix(in srgb, var(--skc-cyan) 12%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;font-weight:700;line-height:1.7;letter-spacing:.04em}',
 '.skc-badge-ws{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 45%, transparent);background:color-mix(in srgb, var(--skc-cyan) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7}',
+'.skc-badge-load{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 40%, transparent);background:color-mix(in srgb, var(--skc-cyan) 8%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7;font-variant-numeric:tabular-nums}',
 '.skc-badge-status{color:var(--dsw-alias-state-warning-primary,#b56a00);border:1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary,#b56a00) 45%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-warning-primary,#b56a00) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7}',
 '.skc-cmd{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--skc-cyan);background:color-mix(in srgb, var(--skc-cyan) 9%, transparent);border:1px solid color-mix(in srgb, var(--skc-cyan) 25%, transparent);border-radius:6px;margin:0 0 8px;padding:5px 9px;font-size:10.5px;overflow-wrap:anywhere;user-select:all}',
 '.skc-detail{background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 75%, transparent);border-radius:9px;margin-top:9px;padding:10px 12px}',
@@ -165,6 +166,7 @@ export function LoreSkillPage() {
       ws: skills.filter(x => x.scope === 'workspace').length,
       glob: skills.filter(x => x.scope !== 'workspace').length,
       cli: skills.filter(x => x.hasCli).length,
+      loads: skills.reduce((acc, x) => acc + (x.loadCount ?? 0), 0),
     }
   }, [payload])
 
@@ -185,6 +187,7 @@ export function LoreSkillPage() {
         <div className='skc-stat'><dt>{'全局'}</dt><dd>{totals.glob}</dd></div>
         <div className='skc-stat skc-stat-accent'><dt>{'工作区'}</dt><dd>{totals.ws}</dd></div>
         <div className='skc-stat'><dt>{'已固化 CLI'}</dt><dd>{totals.cli}</dd></div>
+        <div className='skc-stat skc-stat-accent'><dt>{'累计加载'}</dt><dd>{totals.loads}</dd></div>
       </dl>
     </header>
 
@@ -219,6 +222,7 @@ export function LoreSkillPage() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               {s.hasCli && <span className='skc-badge-cli' title={s.cliCmd ?? 'scripts/cli.py'}>{'⚡ CLI'}</span>}
               {s.scope === 'workspace' && <span className='skc-badge-ws' title={s.workspace ?? ''}>{'◈ 工作区'}</span>}
+              {(s.loadCount ?? 0) > 0 && <span className='skc-badge-load' title={s.lastLoadedAt !== undefined ? '最近加载：' + s.lastLoadedAt : '累计加载次数（tools/result 观测原生 skill 调用计数）'}>{'↻ 加载 ' + s.loadCount}</span>}
               {s.status !== undefined && s.status !== '' && <span className='skc-badge-status'>{s.status}</span>}
             </span>
           </div>

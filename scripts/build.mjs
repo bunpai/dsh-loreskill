@@ -8,7 +8,7 @@
 //     dsh-mastermind 产物形态；react/react/jsx-runtime/@deepseek-ai/*
 //     透传给宿主 ModuleLoader 的 require）。
 // typescript 来源：本包 node_modules 优先，回退同仓/插件仓依赖。
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
@@ -113,9 +113,6 @@ const clientShell = [
   '});',
   '',
 ].join('\n')
-// embed-worker.mjs 原样拷贝——独立子进程脚本，不经转译（beta.27 隔离宿主）
-await copyFile(path.join(SRC, 'embed-worker.mjs'), path.join(LIB, 'embed-worker.mjs'))
-
 await mkdir(path.join(LIB, 'client'), { recursive: true })
 await writeFile(path.join(LIB, 'client', 'index.js'), clientShell, 'utf8')
 await writeFile(path.join(LIB, 'client', 'index.d.ts'),

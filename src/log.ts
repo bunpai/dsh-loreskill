@@ -19,7 +19,7 @@ import path from 'node:path'
 
 const MAX_BYTES = 512 * 1024
 
-function dshHome(): string {
+export function dshHome(): string {
   return process.env.DSH_HOME ?? path.join(homedir(), '.dsh')
 }
 

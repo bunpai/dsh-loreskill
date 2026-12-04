@@ -5,8 +5,8 @@
  *   GET  ?view=settings → { config（生效值）, user（用户层）, locked（组合层锁）, file }
  *   POST {config}       → 白名单校验 → 写用户层 → 活应用（repo.configure 换根）
  * 文案原则：白话标题 + 一行效果说明 + 单位/默认值标注。
- * v2.0 极简架构：召回/检索体系退役——技能读取走原生投影（dsh-context 统计），
- * embedding 只服务碎片查重（dedupe/merge）。
+ * v3.0：沉淀模型链与 embedding/碎片合并机械整体移除——成稿由会话内 agent 亲手撰写
+ * （它亲历会话、看得见原生 catalog 既有技能），合并靠 save(overwrite)+delete 两步。
  */
 import { useEffect, useState } from 'react'
 
@@ -15,7 +15,6 @@ interface SettingsPayload {
   user: Record<string, unknown>
   locked: string[]
   file?: string
-  catalog?: { groups: { id: string; name: string; models: { id: string; name: string }[] }[] }
 }
 
 const styles = [
@@ -136,7 +135,7 @@ export function LoreSkillSettings() {
   const d = draft
   return <section className='sc-settings'><style>{styles}</style>
     <h2>LoreSkill</h2>
-    <p>LoreSkill 是会话沉淀管线：agent 把会话里的可复用经验沉淀成技能存入共享仓（git 版本管理），仓单向投影到 DSH 原生技能目录进 catalog——模型原生选用，统计归 dsh-context。</p>
+    <p>LoreSkill 是会话沉淀管线：agent 在会话里亲手撰写可复用经验存入共享仓（git 版本管理），仓单向投影到 DSH 原生技能目录进 catalog——模型原生选用，加载次数由插件经 tools/result 观测计数。</p>
     <div className='sc-card'>
       <fieldset>
         <legend>技能仓</legend>
@@ -144,7 +143,7 @@ export function LoreSkillSettings() {
         <Chk title='启用 loreskill 工具' k='enabled' locked={locked.has('enabled')} draft={d} set={set}
           hint='关闭后 agent 不再看到 loreskill 工具（本面板与 API 不受影响）。' />
         <Txt title='共享技能仓目录' k='repoDir' locked={locked.has('repoDir')} draft={d} set={set}
-          placeholder='~/.skillclaw/local-share/default/skills'
+          placeholder='~/.dsh/loreskill/repo'
           hint='LoreSkill 共享仓的 skills 目录，每个子目录是一个技能（含 SKILL.md）。' />
         <Num title='会话列表返回条数' k='topK' unit='条' locked={locked.has('topK')} draft={d} set={set}
           hint='agent 调 loreskill sessions 且不指定 k 时返回的条数（默认 5）。' />
@@ -155,67 +154,15 @@ export function LoreSkillSettings() {
         <Chk title='投影工作区级技能' hint='scope=workspace 的技能写入项目目录 .dsh/skills（进入项目目录才可见）；关闭则工作区技能不投影' k='projectWorkspace' locked={locked.has('projectWorkspace')} draft={d} set={set}
         />
         <Chk title='沉淀后自动 git 提交' k='gitCommit' locked={locked.has('gitCommit')} draft={d} set={set}
-          hint='仓在 git 仓库内时（向上 ≤3 层），save/distill/crystallize/scope 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
-      </fieldset>
-      <fieldset>
-        <legend>碎片查重</legend>
-        <p className='sc-legendsub'>{'沉淀入库前，与仓里既有技能算语义相似度——同主题碎片自动合并而不是越攒越多。内置向量引擎（bge-small-zh 中文优化 24MB，已随插件打包）懒加载首选；引擎不可用时可按需配远端后备；都没有退 Jaccard 词汇重叠（弱）。'}</p>
-        <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
-          hint='与既有技能余弦相似度超过此值判为同主题碎片走合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。' />
-        <Txt title='本地向量模型' k='localEmbeddingModel' locked={locked.has('localEmbeddingModel')} draft={d} set={set}
-          placeholder='Xenova/bge-small-zh-v1.5'
-          hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数，已随插件打包。' />
-        <Txt title='模型下载镜像' k='localEmbeddingMirror' locked={locked.has('localEmbeddingMirror')} draft={d} set={set}
-          placeholder='https://hf-mirror.com/'
-          hint='可选——仅在自定义模型需要下载时生效（国内直连困难时填 https://hf-mirror.com/），留空用官方源。内置默认模型无需下载。' />
-        <Txt title='远端向量服务（后备）' k='embeddingBaseURL' locked={locked.has('embeddingBaseURL')} draft={d} set={set}
-          placeholder='留空禁用；http://127.0.0.1:8999/v1 或 https://api.xxx.com/v1'
-          hint='本地引擎不可用时的后备：OpenAI 兼容 /v1 根地址，内部会请求 /embeddings。留空则不可用后退 Jaccard。' />
-        <Txt title='远端向量模型' k='embeddingModel' locked={locked.has('embeddingModel')} draft={d} set={set}
-          placeholder='Qwen3-Embedding-0.6B-4bit-DWQ'
-          hint='服务侧注册的 embedding 模型名（仅后备服务启用时有效）。' />
-        <Txt title='后备 API Key 环境变量' k='embeddingApiKeyEnv' locked={locked.has('embeddingApiKeyEnv')} draft={d} set={set}
-          placeholder='OMLX_API_KEY'
-          hint='读这个环境变量的值作为 Bearer key，不直接存密钥；空则回退 ~/.dsh/.credentials.yaml refs。' />
-      </fieldset>
-      <fieldset>
-        <legend>沉淀模型（可选）</legend>
-        <p className='sc-legendsub'>{'loreskill distill / 自动沉淀用的成稿模型。留空则回退读 ~/.skillclaw/config.yaml 的 llm 段；再没有则 distill 不可用（transcript + save 手动路径不受影响）。'}</p>
-        <div className='sc-row'><Name title='成稿模型' k='distillProvider + distillModel' /><div className='sc-field'>
-          {(payload?.catalog?.groups ?? []).length > 0
-            ? <select
-                value={String(d.distillProvider ?? '') === '' ? '' : JSON.stringify([d.distillProvider, d.distillModel])}
-                disabled={locked.has('distillProvider') || locked.has('distillModel')}
-                onChange={e => {
-                  if (e.target.value === '') { set('distillProvider', ''); set('distillModel', ''); return }
-                  const [p, m] = JSON.parse(e.target.value) as [string, string]
-                  set('distillProvider', p); set('distillModel', m)
-                }}>
-                <option value=''>{'不配置（回退 ~/.skillclaw/config.yaml 的 llm 段）'}</option>
-                {(payload?.catalog?.groups ?? []).map(g => <optgroup key={g.id} label={g.name}>{g.models.map(m => <option key={m.id} value={JSON.stringify([g.id, m.id])}>{m.name}</option>)}</optgroup>)}
-              </select>
-            : (String(d.distillProvider ?? '') !== '' || String(d.distillModel ?? '') !== ''
-              ? <input type='text' disabled value={String(d.distillProvider ?? '') + '/' + String(d.distillModel ?? '')} />
-              : <Hint>{'模型目录为空：请在 DSH 模型设置里先配 provider；或回退 ~/.skillclaw/config.yaml 的 llm 段。'}</Hint>)}
-          {(payload?.catalog?.groups ?? []).length === 0 && (String(d.distillProvider ?? '') !== '' || String(d.distillModel ?? '') !== '') &&
-            <Hint>{'目录暂不可用，当前生效值如上所示；要换模型请先配 provider，或清空用户层回退 config.yaml。'}</Hint>}
-          <Hint>{'从 DSH 已配置的模型里选（与主会话、顾问插件同一份目录），不用另配端点和 key。'}</Hint>
-        </div></div>
+          hint='仓在 git 仓库内时（向上 ≤3 层），save/crystallize/scope/delete 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
       </fieldset>
       <fieldset>
         <legend>沉淀行为</legend>
-        <p className='sc-legendsub'>{'体内沉淀（beta.21 起）：agent 在会话里亲手撰写技能——亲历会话的它是最好的作者。外部自动扫描已移除。'}</p>
+        <p className='sc-legendsub'>{'体内沉淀：agent 在会话里亲手撰写技能——亲历会话的它是最好的作者。合并同主题碎片也交给会话 agent 的判断力（save overwrite 幸存者 + delete 被吸收者），无自动合并机械。'}</p>
         <Num title='体内反思提醒节流' k='distillReminderTurns' unit='轮（0=关闭）' locked={locked.has('distillReminderTurns')} draft={d} set={set}
-          hint='事件驱动（beta.22 起）：工作完成出现验证证据时提醒一次，此值只是两次提醒的最小间隔。默认 10。' />
+          hint='事件驱动：工作完成出现验证证据时提醒一次，此值只是两次提醒的最小间隔。默认 10。' />
         <Num title='提醒工作量门槛' k='distillReminderMinWork' unit='次' locked={locked.has('distillReminderMinWork')} draft={d} set={set}
           hint='累计多少次成功执行（bash/编辑/写文件等）才够触发资格——验证通过的输出双倍计分。默认 3。' />
-        <div className='sc-row'><Name title='索引富化' k='enrichTriggers' /><div className='sc-field'>
-          <select value={String(d.enrichTriggers ?? true)} disabled={locked.has('enrichTriggers')} onChange={e => set('enrichTriggers', e.target.value === 'true')}>
-            <option value='true'>{'开启 — 沉淀时生成「用户可能的说法」注入正文（推荐）'}</option>
-            <option value='false'>{'关闭 — 正文保持 agent 原文'}</option>
-          </select>
-          <Hint>{'BM25 靠词汇重叠：用户说「图会动」检索不到「视觉测量」。富化让沉淀模型生成 8-12 条换皮说法写进正文，检索召回面实质扩大；零运行时成本，无 embedding 服务的机器同等受益。每次沉淀多花一次模型调用。'}</Hint>
-        </div></div>
       </fieldset>
       <fieldset>
         <legend>会话沉淀</legend>

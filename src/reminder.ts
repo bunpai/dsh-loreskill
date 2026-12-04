@@ -2,7 +2,7 @@
  * reminder —— 事件驱动反思触发器（beta.22 顾问修正版，v2.0 从 recall.ts 抽存）。
  *
  * 「这段会话有没有值得沉淀的」——但只在有证据表明工作完成时才问。
- * 这是沉淀管线的体内时机补充：save/distill 靠 agent 自觉，但实测（m05432）
+ * 这是沉淀管线的体内时机补充：save 靠 agent 自觉，但实测（m05432）
  * 高价值可沉淀片段无人主动沉淀——hermes 每 10 轮注的就是这种反思触发器。
  *
  * 设计：任务完成+有验证结果时提醒一次；10 轮 cadence 只作节流不作触发；
@@ -11,7 +11,7 @@
  * 工分机制（tools/result 观测）：
  *   成功执行类工具（bash/run_code/edit/write/multi_edit）+1；
  *   输出含验证模式（pass/✓/success/ok/通过/成功）再 +1——验证过的工作双倍权重；
- *   loreskill save/distill 成功 → 清零（体内沉淀已完成，无需再提醒）。
+ *   loreskill save 成功 → 清零（体内沉淀已完成，无需再提醒）。
  *
  * 触发条件（pre-step，全部满足）：
  *   1. 真实用户文本消息进入（任务边界——用户发新消息说明上一段工作收尾了）
@@ -61,7 +61,7 @@ function isTaskContent(message: ReminderUserMessage): boolean {
 }
 
 function distillReminderNotice(): ReminderUserMessage {
-  const text = '[LoreSkill 沉淀提醒] 刚完成的这段工作里如果有可复用的做法、排障路径、或用户纠正点，现在就用 loreskill action=save 亲手撰写技能——你亲历了这段会话，你是最好的作者：description 先写能力/问题类型再写领域实例，命令逐字保真，用户纠正记入「历史教训」小节；反复执行的稳定命令用 cli 参数一并固化成 scripts/cli.py。只有内容又长又杂自己写不动时，才用 action=distill（session 传 last）借沉淀模型成稿。没有可沉淀的内容就忽略本条——不要为凑数硬写。'
+  const text = '[LoreSkill 沉淀提醒] 刚完成的这段工作里如果有可复用的做法、排障路径、或用户纠正点，现在就用 loreskill action=save 亲手撰写技能——你亲历了这段会话，你是最好的作者：description 先写能力/问题类型再写领域实例，命令逐字保真，用户纠正记入「历史教训」小节；反复执行的稳定命令用 cli 参数一并固化成 scripts/cli.py。save 前先看原生 catalog 有没有同主题技能——有就 overwrite=true 更新它，不要另起新名造碎片。没有可沉淀的内容就忽略本条——不要为凑数硬写。'
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: 'plugin:dsh-loreskill', form: 'notice', summary: '沉淀反思提醒' },
@@ -127,7 +127,7 @@ export function wireDistillReminder(ctx: Context, deps: DistillReminderDeps): ()
       // 体内沉淀完成信号：save/distill 成功 → 清零不提醒
       if (name === 'loreskill') {
         const action = String((exec?.arguments as Record<string, unknown> | undefined)?.action ?? '')
-        if (action === 'save' || action === 'distill') st.units = 0
+        if (action === 'save') st.units = 0
         return
       }
       if (!WORK_TOOL_RE.test(name)) return

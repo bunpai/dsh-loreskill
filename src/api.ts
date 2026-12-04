@@ -19,6 +19,7 @@ import { SkillRepo, expandHome } from './repo.js'
 import { listSessions } from './session.js'
 import { sanitizeUserConfig, userConfigPath, writeUserConfigSync } from './user-config.js'
 import { logEvent, readLogTail, logFile } from './log.js'
+import { readUsage } from './usage.js'
 
 interface WebServerLike {
   register?: (route: { kind: string; path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }) => (() => void) | void
@@ -67,18 +68,6 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return v as Record<string, unknown>
 }
 
-/** DSH 模型目录（照 dsh-mastermind：sessionController.modelCatalog()）。 */
-interface CatalogModel { id: string; name: string }
-interface CatalogGroup { id: string; name: string; models: CatalogModel[] }
-interface ModelCatalog { groups: CatalogGroup[] }
-interface SessionControllerLike { modelCatalog?: () => Promise<ModelCatalog> }
-async function modelCatalog(ctx: Context): Promise<ModelCatalog> {
-  try {
-    const sc = ctx.get('sessionController') as SessionControllerLike | undefined
-    return await sc?.modelCatalog?.() ?? { groups: [] }
-  } catch { return { groups: [] } }
-}
-
 /** evolve_history.jsonl 尾部 N 行 → timeline 事件（每行是一次演化运行） */
 async function evolveEvents(evolveLog: string): Promise<{ type: string; at: number; text: string }[]> {
   if (evolveLog === '') return []
@@ -118,6 +107,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
           const view = url.searchParams.get('view')
           if (req.method === 'GET' && view === 'list') {
             const config = hooks.getConfig()
+            const usage = await readUsage()
             const skills = (await hooks.repo.list()).map(s => ({
               name: s.name, description: s.description,
               resources: s.resources,
@@ -125,6 +115,8 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               ...(s.scope === undefined ? {} : { scope: s.scope }),
               ...(s.workspace === undefined ? {} : { workspace: s.workspace }),
               ...(s.hasCli ? { cliCmd: 'python3 ' + path.join(s.dir, 'scripts', 'cli.py') } : {}),
+              loadCount: usage[s.name]?.count ?? 0,
+              ...(usage[s.name]?.lastLoadedAt === undefined ? {} : { lastLoadedAt: usage[s.name].lastLoadedAt }),
             }))
             const proj = hooks.getProjection?.()
             return json(res, 200, {
@@ -142,7 +134,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               if (s.hasCli && s.cliMtimeMs > 0) timeline.push({ type: 'cli', at: s.cliMtimeMs, name: s.name, text: '固化为 CLI' })
             }
             timeline.push(...await evolveEvents(config.evolveLog))
-            // 沉淀活动：插件自身日志的 tool 事件（save/distill/merge/crystallize/scope 成功
+            // 沉淀活动：插件自身日志的 tool 事件（save/crystallize/scope/delete 成功
             // 动作）——「沉淀过程」的真实记录，比 mtime 推断更准确。只计插件实例
             // （src=plugin@*），测试进程裸 import 的噪音不进（beta.13 污染免疫层）。
             try {
@@ -150,7 +142,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               for (const e of logTail.entries as { event?: string; action?: string; ok?: boolean; name?: string; time?: string; src?: string }[]) {
                 if (typeof e.src !== 'string' || !e.src.startsWith('plugin')) continue
                 if (e.event !== 'tool' || e.ok !== true) continue
-                if (e.action === undefined || !['save', 'distill', 'merge', 'crystallize', 'scope'].includes(e.action)) continue
+                if (e.action === undefined || !['save', 'crystallize', 'scope', 'delete'].includes(e.action)) continue
                 const at = new Date(String(e.time ?? '')).getTime()
                 if (!Number.isFinite(at)) continue
                 timeline.push({
@@ -199,7 +191,6 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               user: hooks.getUser(),
               locked: [...hooks.locked],
               file: userConfigPath(),
-              catalog: await modelCatalog(ctx),
             })
           }
           if (req.method === 'POST') {
