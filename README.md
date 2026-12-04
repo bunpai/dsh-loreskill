@@ -43,7 +43,7 @@ v2.0 已有的减法（相对 v1）：召回注入、BM25/向量检索、prompt 
 
 事件驱动：观测 tools/result 里 bash/run_code/edit/write 成功次数（验证通过的输出双倍计分），累计够 `distillReminderMinWork`（默认 3）且距上次提醒超过 `distillReminderTurns` 轮（默认 10）时，在下一条真实用户消息前注入一次提醒。agent 沉淀（save）后计数清零。`distillReminderTurns=0` 关闭。
 
-## 加载计数（v3.1 日志扫描）
+## 加载计数（日志扫描）
 
 照 dsh-context 的计数方式：扫描 `$DSH_HOME/sessions` 全部会话日志（session.v*.jsonl[.zstd]，多帧 zstd 逐帧解压），三条加载路径全覆盖——`tool/call name='skill'` 计 agentLoads（agent 自主加载），`tool/ptc-dispatch name='skill'` 计 PTC 嵌套加载（run_code 里 tools.skill() 只落这种事件），`source.kind='skill-invocation'` 计 userLoads（用户 /name 直调）。结果写 `<DSH_HOME>/loreskill/usage.json` → 面板技能行显示「↻ N」徽标（常显含 0，tooltip 拆 agent/user）。`usageScanning=false` 时完全不读会话日志（隐私开关）。
 
@@ -79,7 +79,7 @@ v2.0 已有的减法（相对 v1）：召回注入、BM25/向量检索、prompt 
 ### 从 GitHub 安装（推荐，跨机器）
 
 ```
-dsh plugin --profile <profile> add github:bunpai/dsh-loreskill#v3.0.0
+dsh plugin --profile <profile> add github:bunpai/dsh-loreskill#v2.1.0
 ```
 
 add 会自动写 dsh.profile.bundles 并装好依赖。重启后生效（新 bundle 无热路径）。
