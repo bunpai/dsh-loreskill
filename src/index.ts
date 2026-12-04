@@ -18,6 +18,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
+import { defaultSessionsDir } from './config.js'
 import { SkillRepo } from './repo.js'
 import { createLoreskillTool } from './tool.js'
 import { ConfigSchema } from './schema.js'
@@ -95,7 +96,10 @@ export function apply(ctx: Context, patchConfig: Config) {
   // 加载计数（v3.1）：照 dsh-context 方式扫描会话日志——agent 调 skill 工具
   // 与用户直调 /name 两条路径全覆盖，不依赖任何事件钩子。启动扫一次 +
   // 10 分钟间隔 + 面板读取过期重扫（api.ts 侧触发）。增量水印，后台异步。
-  const runUsageScan = (): void => { void scanUsage(state.config.sessionsDir) }
+  const runUsageScan = (): void => {
+    if (!state.config.usageScanning) return
+    void scanUsage(defaultSessionsDir())
+  }
   runUsageScan()
   const usageTimer = setInterval(runUsageScan, 10 * 60 * 1000)
 
@@ -154,7 +158,7 @@ export function apply(ctx: Context, patchConfig: Config) {
     platform: process.platform + '/' + process.arch,
     api: api.mounted ? 'mounted' : 'pending',
     repoDir: state.config.repoDir,
-    sessionsDir: state.config.sessionsDir,
+    sessionsDir: defaultSessionsDir(),
     projectNative: state.config.projectNative,
     logFile: logFile(),
   })

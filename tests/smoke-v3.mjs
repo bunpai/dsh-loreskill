@@ -1,16 +1,18 @@
 // v3.0 smoke: tool action surface runtime check
 // v3.0 动作面：sessions/transcript/save/crystallize/scope/delete
 // （distill/similars/merge 已删——成稿由会话内 agent 亲手撰写，合并靠 save+delete）
-import { executeAction } from '../lib/tool.js'
-import { SkillRepo } from '../lib/repo.js'
-import { readUsage, scanUsage } from '../lib/usage.js'
 import { mkdtempSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
+// ESM 陷阱：static import 会被提升，lib/config.js 的 DSH_HOME 在模块加载时冻结——
+// 必须先设 env 再动态 import，否则测试读到的是真实 ~/.dsh
 const root = mkdtempSync(join(tmpdir(), 'ls-v3smoke-'))
 process.env.DSH_HOME = join(root, 'dshhome')
+const { executeAction } = await import('../lib/tool.js')
+const { SkillRepo } = await import('../lib/repo.js')
+const { readUsage, scanUsage } = await import('../lib/usage.js')
 const repoDir = join(root, 'repo')
 const sessDir = join(root, 'sessions')
 mkdirSync(repoDir, { recursive: true })

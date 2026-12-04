@@ -17,6 +17,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Config } from './config.js'
+import { defaultSessionsDir } from './config.js'
 import { SkillRepo, expandHome } from './repo.js'
 import { listSessions, resolveSession, transcript } from './session.js'
 import { crystallize, deleteSkill, saveSkill, scopeSkill, stripLoreskillBoilerplate } from './skills.js'
@@ -26,6 +27,9 @@ import { stat } from 'node:fs/promises'
 import { logEvent } from './log.js'
 
 export const TOOL_NAME = 'loreskill'
+
+/** transcript 摘要上限字符数（v3.1 起硬编码——原 maxTranscriptChars 配置键退役） */
+const TRANSCRIPT_MAX_CHARS = 16000
 
 export interface LoreskillValue {
   ok: boolean
@@ -68,10 +72,9 @@ export async function executeAction(args: Args, repo: SkillRepo, getConfig: () =
   const entries = await repo.list()
 
   if (action === 'sessions' || action === 'transcript') {
-    if (!config.sessionsDir) return { ok: false, action, errorMessage: 'sessionsDir 为空：会话功能已禁用。' }
     if (action === 'sessions') {
       const k = Math.max(1, Math.floor(args.k ?? config.topK))
-      const list = await listSessions(config.sessionsDir, k)
+      const list = await listSessions(defaultSessionsDir(), k)
       return { ok: true, action, sessions: list.map(s => ({
         id: s.id,
         createdAt: s.createdAt > 0 ? new Date(s.createdAt).toISOString().slice(0, 19).replace('T', ' ') : '',
@@ -81,10 +84,10 @@ export async function executeAction(args: Args, repo: SkillRepo, getConfig: () =
     }
     const sel = (args.name ?? '').trim()
     if (sel === '') return { ok: false, action, errorMessage: 'action=transcript 需要 name（session id 前缀）或 "last"。' }
-    const sess = await resolveSession(config.sessionsDir, sel)
+    const sess = await resolveSession(defaultSessionsDir(), sel)
     if (!sess) return { ok: false, action, errorMessage: '找不到会话 "' + sel + '"：先 action=sessions 列最近会话。' }
-    const t = await transcript(sess.file, config.maxTranscriptChars)
-    const meta = '(' + t.events + ' events' + (t.pluginFiltered > 0 ? '，已排除 ' + t.pluginFiltered + ' 条插件注入' : '') + (t.truncated ? '，截断至 ' + config.maxTranscriptChars + ' 字符' : '') + ')\n\n'
+    const t = await transcript(sess.file, TRANSCRIPT_MAX_CHARS)
+    const meta = '(' + t.events + ' events' + (t.pluginFiltered > 0 ? '，已排除 ' + t.pluginFiltered + ' 条插件注入' : '') + (t.truncated ? '，截断至 ' + TRANSCRIPT_MAX_CHARS + ' 字符' : '') + ')\n\n'
     return { ok: true, action, text: meta + t.text }
   }
 

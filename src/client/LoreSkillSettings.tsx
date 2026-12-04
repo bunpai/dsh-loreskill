@@ -155,6 +155,8 @@ export function LoreSkillSettings() {
         />
         <Chk title='沉淀后自动 git 提交' k='gitCommit' locked={locked.has('gitCommit')} draft={d} set={set}
           hint='仓在 git 仓库内时（向上 ≤3 层），save/crystallize/scope/delete 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
+        <Chk title='统计技能加载次数' k='usageScanning' locked={locked.has('usageScanning')} draft={d} set={set}
+          hint='扫描会话日志统计每个技能被加载的次数（面板的 ↻ 计数来源）。关闭则插件完全不读会话日志——隐私敏感场景用；已有统计冻结不清除。' />
       </fieldset>
       <fieldset>
         <legend>沉淀行为</legend>
@@ -163,18 +165,6 @@ export function LoreSkillSettings() {
           hint='事件驱动：工作完成出现验证证据时提醒一次，此值只是两次提醒的最小间隔。默认 10。' />
         <Num title='提醒工作量门槛' k='distillReminderMinWork' unit='次' locked={locked.has('distillReminderMinWork')} draft={d} set={set}
           hint='累计多少次成功执行（bash/编辑/写文件等）才够触发资格——验证通过的输出双倍计分。默认 3。' />
-      </fieldset>
-      <fieldset>
-        <legend>会话沉淀</legend>
-        <p className='sc-legendsub'>loreskill sessions/transcript/save 动作读写的位置。</p>
-        <Txt title='会话记录目录' k='sessionsDir' locked={locked.has('sessionsDir')} draft={d} set={set}
-          placeholder='~/.dsh/sessions'
-          hint='DSH 会话 jsonl 所在目录；transcript 从这里提取会话摘要。' />
-        <Num title='会话摘要上限' k='maxTranscriptChars' unit='字符' locked={locked.has('maxTranscriptChars')} draft={d} set={set}
-          hint='transcript 输出的压缩摘要长度上限（默认 16000）。' />
-        <Txt title='演化运行日志' k='evolveLog' locked={locked.has('evolveLog')} draft={d} set={set}
-          placeholder='~/LoreSkill/evolve_history.jsonl（可留空）'
-          hint='上游 SkillClaw 演化管道的运行记录文件；配上后沉淀日志页签会显示「演化运行」事件，留空则不读。' />
       </fieldset>
       <div className='sc-actions'>
         <button onClick={() => void save()} disabled={saving}>{saving ? '保存中…' : '保存'}</button>

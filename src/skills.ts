@@ -248,3 +248,85 @@ export async function crystallize(repo: SkillRepo, name: string): Promise<{ ok: 
       (hasScriptsRef ? '（SKILL.md 已引用 cli.py）' : '（SKILL.md 尚未引用 cli.py）'),
   }
 }
+
+
+// ---------- 版本可见性与回滚（用户 m09056） ----------
+
+export interface VersionInfo {
+  version: number
+  mtimeMs: number
+  size: number
+  /** 正文首行（frontmatter 之后的第一个非空行）——给用户认版本用 */
+  preview: string
+}
+
+/** 列出技能的归档版本（versions/vN，新→旧）。 */
+export async function listVersions(entryDir: string): Promise<VersionInfo[]> {
+  const vroot = path.join(entryDir, 'versions')
+  const out: VersionInfo[] = []
+  let dirs: string[] = []
+  try { dirs = await readdir(vroot) } catch { return out }
+  for (const d of dirs) {
+    const mm = /^v(\d+)$/.exec(d)
+    if (!mm) continue
+    const vf = path.join(vroot, d, 'SKILL.md')
+    try {
+      const st = await stat(vf)
+      if (!st.isFile()) continue
+      const raw = await readFile(vf, 'utf8')
+      const fmEnd = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/)
+      const bodyText = fmEnd ? raw.slice(fmEnd[0].length) : raw
+      const firstLine = (bodyText.split('\n').find(l => l.trim() !== '') ?? '').trim().slice(0, 80)
+      out.push({ version: parseInt(mm[1], 10), mtimeMs: st.mtimeMs, size: st.size, preview: firstLine })
+    } catch { /* 缺文件跳过 */ }
+  }
+  out.sort((a, b) => b.version - a.version)
+  return out
+}
+
+/**
+ * rollbackSkill —— 回滚到 versions/v<version> 的内容。
+ * 纪律与 overwrite 相同：先把当前 SKILL.md 归档进 versions/v<max+1>（回滚本身
+ * 也可再回滚，链不断），再把归档内容原子写回。版本号只涨不跌——「当前版本」
+ * 始终是 archivedCount+1，回滚后内容等于旧版但版本号继续往前。
+ */
+export async function rollbackSkill(repo: SkillRepo, name: string, version: number): Promise<{ ok: boolean; message: string; path?: string }> {
+  return mutex(async () => {
+    const entries = await repo.list()
+    const entry = entries.find(e => e.name === name)
+    if (!entry) return { ok: false, message: '技能 ' + JSON.stringify(name) + ' 不在仓里。' }
+    if (!Number.isInteger(version) || version < 1) return { ok: false, message: '版本号须为正整数。' }
+    const vfile = path.join(entry.dir, 'versions', 'v' + String(version), 'SKILL.md')
+    let archivedBody = ''
+    try { archivedBody = await readFile(vfile, 'utf8') } catch {
+      return { ok: false, message: '版本 v' + String(version) + ' 不存在：' + vfile }
+    }
+    const target = path.join(entry.dir, 'SKILL.md')
+    let cur = ''
+    try { cur = await readFile(target, 'utf8') } catch { /* 无当前文件也能回滚 */ }
+    // 内容一致 → 无操作（不制造空归档）
+    if (cur === archivedBody) {
+      return { ok: true, message: name + ' 当前内容与 v' + String(version) + ' 完全一致，无需回滚。', path: target }
+    }
+    // 先归档当前版（非空才归档）
+    if (cur !== '') {
+      const vroot = path.join(entry.dir, 'versions')
+      let maxV = 0
+      try {
+        for (const e of await readdir(vroot)) {
+          const mm = /^v(\d+)$/.exec(e)
+          if (mm) maxV = Math.max(maxV, parseInt(mm[1], 10))
+        }
+      } catch { /* versions 不存在 */ }
+      const nv = maxV + 1
+      const ndir = path.join(vroot, 'v' + String(nv))
+      await mkdir(ndir, { recursive: true })
+      await writeFile(path.join(ndir, 'SKILL.md'), cur, 'utf8')
+    }
+    const tmp = tmpName(target)
+    await writeFile(tmp, archivedBody, 'utf8')
+    await renameRetry(tmp, target)
+    return { ok: true, message: '已回滚 ' + name + ' 到 v' + String(version) + ' 的内容（当前版已先归档进 versions/，链不断）。约 15s 后投影同步。', path: target }
+  })
+}
+

@@ -36,6 +36,8 @@ export interface SkillEntry {
   workspace?: string
   /** 创建时所在工作区（切回 workspace scope 时的默认绑定） */
   originWorkspace?: string
+  /** versions/vN 归档数量（0=从未 overwrite 过；当前版本号 = versionCount+1） */
+  versionCount: number
 }
 
 export function expandHome(p: string): string {
@@ -121,7 +123,14 @@ async function readEntry(dir: string): Promise<SkillEntry | null> {
   const scope = fm?.scope || undefined
   const workspace = fm?.workspace || undefined
   const originWorkspace = fm?.originWorkspace || undefined
-  return { name, description, body, dir, mtimeMs: st.mtimeMs, resources, status, hasCli, cliMtimeMs, scope, workspace, originWorkspace }
+  // versions/vN 归档计数——面板版本徽标与回滚入口的数据源
+  let versionCount = 0
+  try {
+    for (const e of await readdir(path.join(dir, 'versions'))) {
+      if (/^v\d+$/.test(e)) versionCount++
+    }
+  } catch { /* versions 不存在 → 0 */ }
+  return { name, description, body, dir, mtimeMs: st.mtimeMs, resources, status, hasCli, cliMtimeMs, scope, workspace, originWorkspace, versionCount }
 }
 
 export class SkillRepo {

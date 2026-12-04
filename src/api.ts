@@ -12,10 +12,12 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Config } from './config.js'
+import { defaultSessionsDir } from './config.js'
 import { SkillRepo, expandHome } from './repo.js'
+import { listVersions, rollbackSkill } from './skills.js'
+import { gitAutoCommit } from './gitops.js'
 import { listSessions } from './session.js'
 import { sanitizeUserConfig, userConfigPath, writeUserConfigSync } from './user-config.js'
 import { logEvent, readLogTail, logFile } from './log.js'
@@ -68,28 +70,6 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return v as Record<string, unknown>
 }
 
-/** evolve_history.jsonl 尾部 N 行 → timeline 事件（每行是一次演化运行） */
-async function evolveEvents(evolveLog: string): Promise<{ type: string; at: number; text: string }[]> {
-  if (evolveLog === '') return []
-  try {
-    const raw = await readFile(expandHome(evolveLog), 'utf8')
-    const lines = raw.trim().split('\n').filter(Boolean).slice(-12)
-    const out: { type: string; at: number; text: string }[] = []
-    for (const ln of lines) {
-      try {
-        const e = JSON.parse(ln) as Record<string, unknown>
-        const at = new Date(String(e.timestamp ?? '')).getTime()
-        if (!Number.isFinite(at)) continue
-        const sess = typeof e.sessions === 'number' ? e.sessions : '?'
-        const evolved = typeof e.skills_evolved === 'number' ? e.skills_evolved : (typeof e.actions === 'number' ? e.actions : '?')
-        const up = typeof e.uploaded_skills === 'number' ? e.uploaded_skills : undefined
-        out.push({ type: 'evolve', at, text: '演化运行：' + sess + ' 会话 → ' + evolved + ' 技能演化' + (up !== undefined ? ' / ' + up + ' 上传' : '') })
-      } catch { /* 坏行跳过 */ }
-    }
-    return out
-  } catch { return [] }
-}
-
 /** 挂 /api/dsh-loreskill；返回 { mounted } 供诊断 */
 export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: boolean } {
   let mounted = false
@@ -107,9 +87,10 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
           const view = url.searchParams.get('view')
           if (req.method === 'GET' && view === 'list') {
             const config = hooks.getConfig()
-            // 过期则后台重扫会话日志（不阻塞本次响应——下轮刷新拿新数）
-            usageScanIfStale(config.sessionsDir)
-            const usage = await readUsage()
+            // 过期则后台重扫会话日志（不阻塞本次响应——下轮刷新拿新数）。
+            // 采集开关关闭时完全不碰会话日志（usage 读旧聚合产物即可，统计冻结）
+            if (config.usageScanning) usageScanIfStale(defaultSessionsDir())
+            const usage = config.usageScanning ? await readUsage() : {}
             const skills = (await hooks.repo.list()).map(s => ({
               name: s.name, description: s.description,
               resources: s.resources,
@@ -120,12 +101,14 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               loadCount: usage[s.name]?.count ?? 0,
               agentLoads: usage[s.name]?.agentLoads ?? 0,
               userLoads: usage[s.name]?.userLoads ?? 0,
+              versionCount: s.versionCount,
               ...(usage[s.name]?.lastLoadedAt === undefined ? {} : { lastLoadedAt: usage[s.name].lastLoadedAt }),
             }))
             const proj = hooks.getProjection?.()
             return json(res, 200, {
               repoDir: expandHome(config.repoDir), skills,
               projectionEnabled: config.projectNative,
+              usageScanning: config.usageScanning,
               ...(proj === undefined ? {} : { projection: proj }),
             })
           }
@@ -137,7 +120,6 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               timeline.push({ type: 'skill', at: s.mtimeMs, name: s.name, text: '技能入仓/更新' })
               if (s.hasCli && s.cliMtimeMs > 0) timeline.push({ type: 'cli', at: s.cliMtimeMs, name: s.name, text: '固化为 CLI' })
             }
-            timeline.push(...await evolveEvents(config.evolveLog))
             // 沉淀活动：插件自身日志的 tool 事件（save/crystallize/scope/delete 成功
             // 动作）——「沉淀过程」的真实记录，比 mtime 推断更准确。只计插件实例
             // （src=plugin@*），测试进程裸 import 的噪音不进（beta.13 污染免疫层）。
@@ -158,7 +140,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
             } catch { /* 日志不可读 → 跳过 */ }
             timeline.sort((a, b) => b.at - a.at)
             let sessions = 0
-            if (config.sessionsDir !== '') { try { sessions = (await listSessions(config.sessionsDir, 200)).length } catch { /* 目录缺失 → 0 */ } }
+            try { sessions = (await listSessions(defaultSessionsDir(), 200)).length } catch { /* 目录缺失 → 0 */ }
             const outTimeline = timeline.slice(0, 80).map(t => ({ ...t, ...(t.name === undefined ? {} : { name: t.name }) }))
             return json(res, 200, { sessions, skills: skills.length, cliCount: skills.filter(s => s.hasCli).length, timeline: outTimeline })
           }
@@ -166,7 +148,14 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
             const want = url.searchParams.get('name') ?? ''
             const s = (await hooks.repo.list()).find(e => e.name === want)
             if (!s) return json(res, 404, { error: 'not found: ' + want })
-            return json(res, 200, { name: s.name, description: s.description, body: s.body, resources: s.resources, hasCli: s.hasCli, ...(s.hasCli ? { cliCmd: 'python3 ' + path.join(s.dir, 'scripts', 'cli.py') } : {}) })
+            const versions = await listVersions(s.dir)
+            return json(res, 200, {
+              name: s.name, description: s.description, body: s.body, resources: s.resources, hasCli: s.hasCli,
+              ...(s.hasCli ? { cliCmd: 'python3 ' + path.join(s.dir, 'scripts', 'cli.py') } : {}),
+              // 当前版本号 = 归档数+1（版本号只涨不跌：overwrite/rollback 都先归档当前版）
+              currentVersion: versions.length + 1,
+              versions: versions.map(v => ({ version: v.version, mtimeMs: v.mtimeMs, size: v.size, preview: v.preview })),
+            })
           }
           if (req.method === 'GET' && view === 'diag') {
             // 诊断包：他机排障一键复制——版本/平台/生效配置/用户层/路径/日志尾部。不含密钥与内容。
@@ -181,7 +170,7 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
               file: userConfigPath(),
               paths: {
                 repoDir: expandHome(config.repoDir),
-                sessionsDir: expandHome(config.sessionsDir),
+                sessionsDir: defaultSessionsDir(),
                 logFile: log.file,
               },
               logBytes: log.bytes,
@@ -199,6 +188,26 @@ export function wireApi(ctx: Context, hooks: ApiHooks): { readonly mounted: bool
           }
           if (req.method === 'POST') {
             const body = await readJson(req)
+            // 回滚：{rollback:{name, version}}——恢复 versions/vN 内容（当前版先归档，
+            // 链不断），写盘后 git 提交 + 缓存失效，投影约 15s 自动跟上
+            const rb = body.rollback as { name?: unknown; version?: unknown } | undefined
+            if (rb !== undefined) {
+              const rbName = typeof rb.name === 'string' ? rb.name : ''
+              const rbVersion = typeof rb.version === 'number' ? rb.version : NaN
+              if (rbName === '' || !Number.isInteger(rbVersion)) return json(res, 400, { error: 'rollback 需要 name + version（正整数）' })
+              const r = await rollbackSkill(hooks.repo, rbName, rbVersion)
+              if (r.ok) {
+                hooks.repo.invalidate()
+                const cfg = hooks.getConfig()
+                if (cfg.gitCommit && r.path !== undefined) {
+                  const note = await gitAutoCommit(path.dirname(r.path), 'loreskill: rollback ' + rbName + ' → v' + String(rbVersion), [path.dirname(r.path)], { initRoot: expandHome(cfg.repoDir) })
+                  logEvent('info', 'api.rollback', { name: rbName.slice(0, 80), version: rbVersion, note: note.slice(0, 120) })
+                } else {
+                  logEvent('info', 'api.rollback', { name: rbName.slice(0, 80), version: rbVersion })
+                }
+              }
+              return json(res, r.ok ? 200 : 400, { ok: r.ok, message: r.message })
+            }
             const raw = (body.config !== undefined ? body.config : body) as Record<string, unknown>
             if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return json(res, 400, { error: 'config object required' })
             const { user, ignored } = sanitizeUserConfig(raw, hooks.locked)

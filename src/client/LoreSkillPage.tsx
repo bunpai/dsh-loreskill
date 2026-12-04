@@ -11,13 +11,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-interface SkillRow { name: string; description: string; resources: string[]; status?: string; hasCli: boolean; cliCmd?: string; scope?: string; workspace?: string; loadCount?: number; lastLoadedAt?: string }
+interface SkillRow { name: string; description: string; resources: string[]; status?: string; hasCli: boolean; cliCmd?: string; scope?: string; workspace?: string; loadCount?: number; agentLoads?: number; userLoads?: number; lastLoadedAt?: string; versionCount?: number }
+interface VersionRow { version: number; mtimeMs: number; size: number; preview: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
 interface LogPayload { sessions: number; skills: number; cliCount: number; timeline: TimelineEvent[] }
 interface ProjectionConflict { skill: string; targetRoot: string; reason: string }
 interface ProjectionState { projected: string[]; removed: string[]; conflicts: ProjectionConflict[]; skipped: { skill: string; reason: string }[] }
 interface ListPayload { repoDir: string; skills: SkillRow[]; projectionEnabled?: boolean; projection?: ProjectionState }
-interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string }
+interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string; currentVersion?: number; versions?: VersionRow[] }
 
 const CSS = [
 '.skc-root{--skc-violet:var(--color-violet-500,var(--dsw-alias-state-business-primary,#8b5cf6));--skc-cyan:var(--color-teal-500,#0e9f8e);--skc-line:color-mix(in srgb, var(--skc-violet) 20%, var(--dsw-alias-border-l2))}',
@@ -53,6 +54,17 @@ const CSS = [
 '.skc-badge-cli{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 55%, transparent);background:color-mix(in srgb, var(--skc-cyan) 12%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;font-weight:700;line-height:1.7;letter-spacing:.04em}',
 '.skc-badge-ws{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 45%, transparent);background:color-mix(in srgb, var(--skc-cyan) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7}',
 '.skc-badge-load{color:var(--skc-cyan);border:1px solid color-mix(in srgb, var(--skc-cyan) 40%, transparent);background:color-mix(in srgb, var(--skc-cyan) 8%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7;font-variant-numeric:tabular-nums}',
+'.skc-badge-zero{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));border-color:var(--dsw-alias-border-l2);background:transparent}',
+'.skc-badge-ver{color:var(--skc-violet);border:1px solid color-mix(in srgb, var(--skc-violet) 45%, transparent);background:color-mix(in srgb, var(--skc-violet) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;font-weight:700;line-height:1.7;font-variant-numeric:tabular-nums}',
+'.skc-vers{margin:0 0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;overflow:hidden}',
+'.skc-vers-head{color:var(--dsw-alias-label-secondary);background:color-mix(in srgb, var(--dsw-alias-bg-layer-1) 60%, transparent);padding:5px 10px;font-size:10px;font-weight:650}',
+'.skc-vers-row{grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:4px 10px;border-top:1px solid color-mix(in srgb, var(--dsw-alias-border-l2) 60%, transparent);display:grid;font-size:10px}',
+'.skc-vers-v{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--skc-violet);font-weight:700}',
+'.skc-vers-preview{color:var(--dsw-alias-label-secondary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}',
+'.skc-vers-time{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-variant-numeric:tabular-nums;white-space:nowrap;font-size:9.5px}',
+'.skc-vers-rb{border:1px solid color-mix(in srgb, var(--skc-violet) 40%, transparent);background:transparent;color:var(--skc-violet);border-radius:5px;padding:0 8px;font:inherit;font-size:9.5px;line-height:1.7;cursor:pointer}',
+'.skc-vers-rb:hover{background:color-mix(in srgb, var(--skc-violet) 12%, transparent)}',
+'.skc-vers-rb:disabled{opacity:.45;cursor:default}',
 '.skc-badge-status{color:var(--dsw-alias-state-warning-primary,#b56a00);border:1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary,#b56a00) 45%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-warning-primary,#b56a00) 10%, transparent);white-space:nowrap;border-radius:5px;padding:0 6px;font-size:9px;line-height:1.7}',
 '.skc-cmd{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--skc-cyan);background:color-mix(in srgb, var(--skc-cyan) 9%, transparent);border:1px solid color-mix(in srgb, var(--skc-cyan) 25%, transparent);border-radius:6px;margin:0 0 8px;padding:5px 9px;font-size:10.5px;overflow-wrap:anywhere;user-select:all}',
 '.skc-detail{background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 75%, transparent);border-radius:9px;margin-top:9px;padding:10px 12px}',
@@ -152,6 +164,35 @@ export function LoreSkillPage() {
     }
   }, [open, detail])
 
+  const [rbBusy, setRbBusy] = useState<string>()
+  const [rbNotice, setRbNotice] = useState<Record<string, string>>({})
+  const rollback = useCallback(async (name: string, version: number) => {
+    if (!window.confirm('回滚 ' + name + ' 到 v' + String(version) + ' 的内容？\n（当前版会先归档进 versions/，链不断，可再回滚回来）')) return
+    const key = name + '@' + String(version)
+    setRbBusy(key)
+    try {
+      const r = await fetch('/api/dsh-loreskill', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rollback: { name, version } }),
+      })
+      const j = await r.json() as { ok?: boolean; message?: string }
+      setRbNotice(n => ({ ...n, [name]: (j.ok === true ? '✓ ' : '✗ ') + (j.message ?? '') }))
+      if (j.ok === true) {
+        // 详情缓存失效重拉 + 列表刷新（版本数变了）
+        setDetail(d => { const n = { ...d }; delete n[name]; return n })
+        void refresh()
+        // 重新展开拉新版本信息（body 只能消费一次）
+        const rr = await fetch('/api/dsh-loreskill?view=load&name=' + encodeURIComponent(name))
+        if (rr.ok) {
+          const p = await rr.json() as LoadPayload
+          setDetail(d => ({ ...d, [name]: p }))
+        }
+      }
+    } catch (e) {
+      setRbNotice(n => ({ ...n, [name]: '✗ ' + String(e) }))
+    } finally { setRbBusy(undefined) }
+  }, [refresh])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (payload?.skills ?? [])
@@ -222,7 +263,8 @@ export function LoreSkillPage() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               {s.hasCli && <span className='skc-badge-cli' title={s.cliCmd ?? 'scripts/cli.py'}>{'⚡ CLI'}</span>}
               {s.scope === 'workspace' && <span className='skc-badge-ws' title={s.workspace ?? ''}>{'◈ 工作区'}</span>}
-              {(s.loadCount ?? 0) > 0 && <span className='skc-badge-load' title={s.lastLoadedAt !== undefined ? '最近加载：' + s.lastLoadedAt : '累计加载次数（扫描会话日志统计，含 agent 调用与用户直调）'}>{'↻ 加载 ' + s.loadCount}</span>}
+              {(s.versionCount ?? 0) > 0 && <span className='skc-badge-ver' title={'versions/ 归档 ' + s.versionCount + ' 个历史版本——展开详情可回滚'}>{'v' + String((s.versionCount ?? 0) + 1)}</span>}
+              <span className={'skc-badge-load' + ((s.loadCount ?? 0) === 0 ? ' skc-badge-zero' : '')} title={'累计加载 ' + String(s.loadCount ?? 0) + ' 次（agent 调用 ' + String(s.agentLoads ?? 0) + ' + 用户直调 ' + String(s.userLoads ?? 0) + '，扫描会话日志统计）' + (s.lastLoadedAt !== undefined ? '；最近：' + s.lastLoadedAt : '')}>{'↻ ' + String(s.loadCount ?? 0)}</span>
               {s.status !== undefined && s.status !== '' && <span className='skc-badge-status'>{s.status}</span>}
             </span>
           </div>
@@ -232,6 +274,19 @@ export function LoreSkillPage() {
             {d === 'loading' && <p className='skc-detail-loading'>{'加载正文…'}</p>}
             {typeof d === 'string' && d !== 'loading' && <p className='skc-detail-loading'>{'失败：' + d}</p>}
             {typeof d === 'object' && d !== null && d.cliCmd !== undefined && <p className='skc-cmd'>{'$ ' + d.cliCmd + ' --help'}</p>}
+            {typeof d === 'object' && d !== null && (d.versions ?? []).length > 0 && <div className='skc-vers'>
+              <div className='skc-vers-head'>{'版本 v' + String(d.currentVersion ?? 1) + '（当前）· ' + String((d.versions ?? []).length) + ' 个历史版本可回滚'}</div>
+              {(d.versions ?? []).map(v => <div key={v.version} className='skc-vers-row'>
+                <span className='skc-vers-v'>{'v' + String(v.version)}</span>
+                <span className='skc-vers-preview' title={v.preview}>{v.preview || '(空)'}</span>
+                <span className='skc-vers-time'>{timeAgo(v.mtimeMs)}</span>
+                <button className='skc-vers-rb' disabled={rbBusy !== undefined}
+                  onClick={e => { e.stopPropagation(); void rollback(s.name, v.version) }}>
+                  {rbBusy === s.name + '@' + String(v.version) ? '回滚中…' : '回滚'}
+                </button>
+              </div>)}
+            </div>}
+            {rbNotice[s.name] !== undefined && <p className='skc-detail-loading'>{rbNotice[s.name]}</p>}
             {body !== undefined && <pre className='skc-detail-pre'>{body.slice(0, 4000) + (body.length > 4000 ? '\n… (截断)' : '')}</pre>}
           </div>}
         </div>

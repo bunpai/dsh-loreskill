@@ -10,7 +10,10 @@
  *   promptIndexMaxSkills / recallInject / recallMinScore / recallMaxSkills /
  *   recallEmbedMargin / localEmbeddingThreshold / localEmbedding
  *
- * 12 个键，全部围绕写侧管线与同步——读侧零配置（原生 catalog 接管）。
+ * v3.1 又删：sessionsDir / maxTranscriptChars / evolveLog——会话功能改用
+ *   defaultSessionsDir()（$DSH_HOME/sessions 硬默认），演化日志是上游
+ *   SkillClaw 时代的死集成（用户 m09056 拍板）。剩 9 个键。
+ * 全部围绕写侧管线与同步——读侧零配置（原生 catalog 接管）。
  */
 
 import { homedir } from 'node:os'
@@ -28,12 +31,9 @@ export interface Config {
   topK: number
   /** 仓重扫缓存毫秒数 */
   rescanIntervalMs: number
-  /** DSH 会话日志根（sessions/transcript 动作用；空=禁用会话功能） */
-  sessionsDir: string
-  /** transcript 返回摘要上限字符数 */
-  maxTranscriptChars: number
-  /** 上游 SkillClaw evolve_history.jsonl 路径（空=面板不展示演化日志） */
-  evolveLog: string
+  /** 会话日志扫描计数（usage 统计的唯一来源；关掉则面板无加载次数，
+   *  插件完全不读会话日志文件——隐私敏感场景的采集开关） */
+  usageScanning: boolean
   /** 体内沉淀反思提醒：每 N 个用户轮次提醒一次（0=关闭）。 */
   distillReminderTurns: number
   /** 事件驱动触发的工作量门槛：成功执行类工具结果数（验证证据双倍权重），低于此数不提醒 */
@@ -53,12 +53,16 @@ export const DEFAULT_CONFIG: Config = {
   repoDir: join(DSH_HOME, 'loreskill', 'repo'),
   topK: 5,
   rescanIntervalMs: 10000,
-  sessionsDir: join(DSH_HOME, 'sessions'),
-  maxTranscriptChars: 16000,
-  evolveLog: '',
+  usageScanning: true,
   distillReminderTurns: 10,
   distillReminderMinWork: 3,
   gitCommit: true,
   projectNative: true,
   projectWorkspace: true,
+}
+
+/** 会话日志根（v3.1 起硬默认，不再可配）：$DSH_HOME/sessions。
+ *  sessions/transcript 动作与 usage 扫描共用。 */
+export function defaultSessionsDir(): string {
+  return join(DSH_HOME, 'sessions')
 }
