@@ -7,6 +7,10 @@
 // 子进程隔离后：sharp/onnxruntime 永不进宿主，撞车在建模上不可能；
 // 顺带把 onnxruntime ~200MB RSS 与退出拆卸崩溃也移出宿主。
 //
+// v2.0.1 起 transformers.js 是 optional peer（dependencies 清空）——github
+// 安装零构建脚本硬失败问题（pnpm v11 ERR_PNPM_IGNORED_BUILDS exit 1）根治。
+// 未安装时 importTransformers 抛错 → 引擎不可用 → 查重退 Jaccard，插件其余功能不受影响。
+//
 // 协议（stdin/stdout 换行分隔 JSON）：
 //   → {id, op:'load',  model, mirror, cacheDir, bundledDir}
 //   ← {id, ok:true, loadMs, source} | {id, ok:false, error}
@@ -24,9 +28,40 @@ const write = (obj) => {
   try { process.stdout.write(JSON.stringify(obj) + '\n') } catch {}
 }
 
+/** transformers.js 解析链（v2.0.1）：bare specifier（dev/link 安装的插件自身
+ * node_modules）→ 用户 opt-in 的 <DSH_HOME|~/.dsh>/loreskill/embed-deps。
+ * v2.0.1 起 transformers 是 optional peer——默认安装零依赖零构建脚本；
+ * 语义查重是增强，没装就退远端/Jaccard。 */
+async function importTransformers() {
+  try { return await import('@huggingface/transformers') } catch { /* 走回退 */ }
+  const { join } = await import('node:path')
+  const { homedir } = await import('node:os')
+  const { pathToFileURL } = await import('node:url')
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  // scoped 包布局确定性构造路径（npm 安装即此布局），不玩 require.resolve——
+  // 它按 require 条件解到 CJS 构建，且 exports 地图禁止 ./package.json 子路径。
+  const { readFileSync } = await import('node:fs')
+  const pkgDir = join(home, 'loreskill', 'embed-deps', 'node_modules', '@huggingface', 'transformers')
+  const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
+  // 迷你条件解析（exports 糖形式：无 '.' 键时顶层即条件集）：
+  // node → import → default 顺序下钻，命中 ./dist/transformers.node.mjs。
+  let entry
+  const exp = pkg.exports
+  if (exp !== null && typeof exp === 'object') {
+    let cur = exp['.'] ?? exp
+    for (const cond of ['node', 'import', 'default']) {
+      if (typeof cur === 'string') break
+      cur = cur?.[cond]
+    }
+    if (typeof cur === 'string') entry = cur
+  }
+  if (entry === undefined) entry = typeof pkg.main === 'string' ? pkg.main : 'src/transformers.js'
+  return await import(pathToFileURL(join(pkgDir, entry)).href)
+}
+
 async function doLoad(msg) {
   const t0 = Date.now()
-  const mod = await import('@huggingface/transformers')
+  const mod = await importTransformers()
   const env = mod.env
   if (env === undefined || env === null) throw new Error('transformers env unavailable')
   env.cacheDir = msg.cacheDir

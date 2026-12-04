@@ -1,6 +1,6 @@
 {
   "name": "dsh-loreskill",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "DSH plugin: progressive disclosure of a LoreSkill shared skill repo via a single search/list/load tool, with usage telemetry back into skill_stats.json.",
   "type": "module",
   "license": "MIT",
@@ -49,15 +49,14 @@
     "node": ">=22.14.0",
     "dsh": ">=0.2.0-rc.2 <0.3.0-0"
   },
-  "dependencies": {
-    "@huggingface/transformers": "^3.8.0"
-  },
+  "dependencies": {},
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
     "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.2.2",
     "@deepseek-ai/dsh-system-prompt": ">=0.2.0-rc.2 <0.2.2",
     "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.2.2",
-    "@deepseek-ai/schemastery": "^3.18.4"
+    "@deepseek-ai/schemastery": "^3.18.4",
+    "@huggingface/transformers": "^3.8.0"
   },
   "devDependencies": {
     "typescript": "^5.6.0"
@@ -68,5 +67,10 @@
     "dsh-plugin",
     "loreskill",
     "skills"
-  ]
+  ],
+  "peerDependenciesMeta": {
+    "@huggingface/transformers": {
+      "optional": true
+    }
+  }
 }

@@ -69,7 +69,7 @@ repoDir 是 git 仓时，save/distill/merge/scope/crystallize 成功后自动提
 | enrichTriggers | true | save 时 LLM 生成触发短语注入正文（扩原生检索命中面） |
 | gitCommit | true | 写操作后自动 git 提交 |
 | dedupeThreshold | 0.80 | 碎片合并余弦阈值 |
-| localEmbeddingModel | Xenova/bge-small-zh-v1.5 | 内置向量模型（已打包 24MB） |
+| localEmbeddingModel | Xenova/bge-small-zh-v1.5 | 内置向量模型（已打包 24MB；引擎需 opt-in 装 transformers，见安装节） |
 | localEmbeddingMirror | 空 | 自定义模型下载镜像（如 https://hf-mirror.com/） |
 | embeddingBaseURL/embeddingModel/embeddingApiKeyEnv | 空 | 远端向量后备（opt-in） |
 | projectNative/projectWorkspace | 空 | 额外投影目标目录（高级） |
@@ -79,14 +79,22 @@ repoDir 是 git 仓时，save/distill/merge/scope/crystallize 成功后自动提
 ### 从 GitHub 安装（推荐，跨机器）
 
 ```bash
-dsh plugin --profile <profile名> add 'github:bunpai/dsh-loreskill#v2.0.0'
+dsh plugin --profile <profile名> add 'github:bunpai/dsh-loreskill#v2.0.1'
 ```
 
 add 会自动写 dsh.profile.bundles 并装好依赖——重启 DSH 生效。
 
-### 安装时 pnpm 提示 ignored build scripts？
+**零运行时依赖**（v2.0.1 起）：@huggingface/transformers 移为 optional peer，安装过程无任何构建脚本（pnpm v11 的 ERR_PNPM_IGNORED_BUILDS 硬失败根治），插件本体纯 JS 即装即用。
 
-无害。onnxruntime-node 自带 napi 预编译二进制；sharp 缺 vendor 但纯文本 feature-extraction 从不 import 它。内置向量引擎实测端到端可用（冷启约 1.5s，热推理约 2ms）。
+### 启用语义碎片查重（可选增强）
+
+不装也能用——碎片查重退 Jaccard 词汇重叠（弱但有效）。要完整语义查重（cosine 0.80 阈值合并）：
+
+```bash
+mkdir -p ~/.dsh/loreskill/embed-deps && cd ~/.dsh/loreskill/embed-deps && npm init -y && npm install @huggingface/transformers
+```
+
+worker 解析链：插件自身 node_modules（dev/link 安装）→ embed-deps 目录 → 都缺失则引擎不可用。模型文件（bge-small-zh 24MB）已随插件打包无需下载；自定义模型才需要网络（可配 localEmbeddingMirror 镜像）。实测：冷启约 150ms（bundled），热推理约 2ms。
 
 ### 本地开发安装
 
