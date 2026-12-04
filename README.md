@@ -45,18 +45,18 @@ v2.0 已有的减法（相对 v1）：召回注入、BM25/向量检索、prompt 
 
 ## 加载计数（v3.1 日志扫描）
 
-照 dsh-context 的计数方式：扫描 `<sessionsDir>` 全部会话日志（session.v*.jsonl[.zstd]，多帧 zstd 逐帧解压），两条加载路径全覆盖——`tool/call name='skill'` 计 agentLoads（agent 自主加载），`source.kind='skill-invocation'` 计 userLoads（用户 /name 直调）。结果写 `<DSH_HOME>/loreskill/usage.json`（{name: {count, agentLoads, userLoads, lastLoadedAt}}，时间为事件真实时间戳）→ 面板技能行显示「↻ 加载 N」徽标。
+照 dsh-context 的计数方式：扫描 `$DSH_HOME/sessions` 全部会话日志（session.v*.jsonl[.zstd]，多帧 zstd 逐帧解压），三条加载路径全覆盖——`tool/call name='skill'` 计 agentLoads（agent 自主加载），`tool/ptc-dispatch name='skill'` 计 PTC 嵌套加载（run_code 里 tools.skill() 只落这种事件），`source.kind='skill-invocation'` 计 userLoads（用户 /name 直调）。结果写 `<DSH_HOME>/loreskill/usage.json` → 面板技能行显示「↻ N」徽标（常显含 0，tooltip 拆 agent/user）。`usageScanning=false` 时完全不读会话日志（隐私开关）。
 
 增量扫描：每文件记录 {size, mtimeMs, linesProcessed} 水印——size+mtime 不变跳过，变化则只解析新行；fork 会话复制的父会话事件用 callId/message-id 全局去重（seen 集封顶 20000 FIFO）。扫描状态存 usage-scan-state.json（机器本地）。触发时机：插件启动一次 + 10 分钟间隔 + 面板读取过期重扫（60s 节流）。全量首扫后台异步（本机 800+ 会话约 10s 一次性），重扫毫秒级。一切异常静默——计数是增强，绝不炸 turn。
 
 ## 版本控制（git 集成）
 
-仓在 git 仓库内时（向上 ≤3 层），save/crystallize/scope/delete 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。overwrite 时旧版 SKILL.md 先归档 `versions/v<N+1>/` 再覆写。
+仓在 git 仓库内时（向上 ≤3 层），save/crystallize/scope/delete 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。overwrite 时旧版 SKILL.md 先归档 `versions/v<N+1>/` 再覆写。面板可见：技能行 v{N} 徽标（当前版本号=归档数+1），展开详情列历史版本（preview/时间）并可一键回滚——回滚先把当前版归档（链不断、可再滚回来），版本号只涨不跌。
 
 ## 面板与设置
 
 - 全局面板（左栏沉积岩图标）：技能全景（hero + 卡片行 + ⚡CLI/◈工作区/↻加载 徽标）、沉淀日志页签（时间线）
-- 设置卡片（设置 → LoreSkill）：12 个配置键白话分组；「复制诊断信息」一键导出排障包
+- 设置卡片（设置 → LoreSkill）：10 个配置键白话分组；「复制诊断信息」一键导出排障包
 - 数据通道：host 半 `/api/dsh-loreskill`（?view=list|load|log|settings|diag）
 
 ## 配置键
@@ -67,9 +67,7 @@ v2.0 已有的减法（相对 v1）：召回注入、BM25/向量检索、prompt 
 | repoDir | ~/.dsh/loreskill/repo | 共享仓 skills 目录 |
 | topK | 5 | sessions 默认返回条数 |
 | rescanIntervalMs | 10000 | 仓目录重扫缓存间隔 |
-| sessionsDir | ~/.dsh/sessions | 会话 jsonl 目录 |
-| maxTranscriptChars | 16000 | transcript 摘要长度上限 |
-| evolveLog | 空 | 上游 SkillClaw 演化记录文件（可选） |
+| usageScanning | true | 扫描会话日志统计加载次数（false=完全不读会话日志） |
 | distillReminderTurns | 10 | 反思提醒最小轮间隔（0=关闭） |
 | distillReminderMinWork | 3 | 提醒工作量门槛（验证通过双倍计分） |
 | gitCommit | true | 沉淀后自动 git commit |

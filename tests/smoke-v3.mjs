@@ -20,8 +20,8 @@ mkdirSync(sessDir, { recursive: true })
 execSync('git init -q && git config user.email t@t && git config user.name t', { cwd: repoDir })
 const cfg = {
   enabled: true,
-  repoDir, sessionsDir: sessDir, topK: 5, maxTranscriptChars: 16000,
-  rescanIntervalMs: 0, evolveLog: '',
+  repoDir, topK: 5,
+  rescanIntervalMs: 0, usageScanning: true,
   distillReminderTurns: 10, distillReminderMinWork: 3,
   gitCommit: true, projectNative: false, projectWorkspace: true,
 }

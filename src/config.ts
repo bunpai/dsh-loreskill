@@ -12,7 +12,7 @@
  *
  * v3.1 又删：sessionsDir / maxTranscriptChars / evolveLog——会话功能改用
  *   defaultSessionsDir()（$DSH_HOME/sessions 硬默认），演化日志是上游
- *   SkillClaw 时代的死集成（用户 m09056 拍板）。剩 9 个键。
+ *   SkillClaw 时代的死集成（用户 m09056 拍板）。剩 10 个键。
  * 全部围绕写侧管线与同步——读侧零配置（原生 catalog 接管）。
  */
 
