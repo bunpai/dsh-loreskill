@@ -1,24 +1,22 @@
 /**
  * LoreSkillPage —— 全局面板页（main keyed 槽位）。
  *
- * 设计语言对齐 dsh-context（lc-* 词汇）+ LoreSkill dashboard：
- *   - hero 头卡：kicker 小帽字 + 标题 + 副信息 + 右侧 stat 网格，底部 2px
- *     渐变 accent 线（violet→cyan）
- *   - 技能条目从表格改成卡片行：mono 名 + 2 行截断描述 + 资源 chip + 右侧
- *     tabular-nums 加载数；hover 抬升 + accent 描边
- *   - 点行展开 subpanel（浅色内嵌面板）渲 SKILL.md 摘要
- *   - 全部走 --dsw-alias-* 变量，明暗主题自适应；CSS 变量命名 --skc-*
- *   数据通道：host 半 /api/dsh-loreskill（?view=list|load）。
+ * v2.0 极简架构：加载次数/检索模式/召回转化全部退役（读侧走原生投影，
+ * 统计归 dsh-context）。面板只展示写侧：仓里有什么技能、scope 分布、
+ * 沉淀活动与演化时间线。
+ *
+ * 设计语言对齐 dsh-context（lc-* 词汇）：hero 头卡 + 渐变 accent 线 +
+ * 卡片行（mono 名 + 2 行截断描述 + chip）；行级 --skc-hue：工作区技能
+ * cyan、全局 violet。数据通道：host 半 /api/dsh-loreskill（?view=list|load|log）。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-interface SkillRow { name: string; description: string; resources: string[]; injectCount: number; status?: string; hasCli: boolean; cliCmd?: string; effectiveness?: number; positive?: number; negative?: number; scope?: string; workspace?: string }
-interface StatEntry { name: string; injectCount: number; positive: number; negative: number; neutral: number; effectiveness: number; lastInjectedAt: string }
+interface SkillRow { name: string; description: string; resources: string[]; status?: string; hasCli: boolean; cliCmd?: string; scope?: string; workspace?: string }
 interface TimelineEvent { type: string; at: number; name?: string; text: string }
-interface LogPayload { statsFile: string; sessions: number; skills: number; cliCount: number; totalInjections: number; recall?: { injects: number; converts: number; skips: number; rate: number }; entries: StatEntry[]; timeline: TimelineEvent[] }
+interface LogPayload { sessions: number; skills: number; cliCount: number; timeline: TimelineEvent[] }
 interface ProjectionConflict { skill: string; targetRoot: string; reason: string }
 interface ProjectionState { projected: string[]; removed: string[]; conflicts: ProjectionConflict[]; skipped: { skill: string; reason: string }[] }
-interface ListPayload { repoDir: string; retrieval: string; skills: SkillRow[]; projectionEnabled?: boolean; projection?: ProjectionState }
+interface ListPayload { repoDir: string; skills: SkillRow[]; projectionEnabled?: boolean; projection?: ProjectionState }
 interface LoadPayload { name: string; description: string; body: string; resources: string[]; hasCli?: boolean; cliCmd?: string }
 
 const CSS = [
@@ -40,10 +38,6 @@ const CSS = [
 '.skc-toolbar{flex-wrap:wrap;align-items:center;gap:8px;display:flex}',
 '.skc-search{flex:1;min-width:180px;height:32px;border:var(--lc-line-strong,1px solid var(--dsw-alias-border-l2));border-radius:999px;padding:0 14px;font:inherit;font-size:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
 '.skc-search:focus-visible{outline:2px solid var(--skc-cyan);outline-offset:1px;border-color:transparent}',
-'.skc-chip{border:var(--lc-line-strong,1px solid var(--dsw-alias-border-l2));color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;white-space:nowrap;border-radius:999px;align-items:baseline;gap:5px;padding:3px 11px;font-size:11px;display:inline-flex;background:0 0;transition:color .2s,border-color .2s,background-color .2s}',
-'.skc-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
-'.skc-chip-on,.skc-chip-on:hover{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-foreground,#fff);border-color:transparent}',
-'.skc-chip-n{font-variant-numeric:tabular-nums;opacity:.65;font-size:10px}',
 '.skc-refresh{height:30px;border:var(--lc-line-strong,1px solid var(--dsw-alias-border-l2));border-radius:999px;padding:0 14px;font:inherit;font-size:11.5px;color:var(--dsw-alias-label-primary);cursor:pointer;background:var(--dsw-alias-bg-layer-1)}',
 '.skc-refresh:hover{background:var(--dsw-alias-interactive-bg-hover)}',
 '.skc-count{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;margin-left:auto;font-size:11px}',
@@ -53,9 +47,6 @@ const CSS = [
 '.skc-item-on{border-color:color-mix(in srgb, var(--skc-cyan) 55%, var(--dsw-alias-border-l2))}',
 '.skc-item-head{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;display:grid}',
 '.skc-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-size:13px;font-weight:650}',
-'.skc-loads{align-items:baseline;gap:4px;display:inline-flex}',
-'.skc-loads b{font-variant-numeric:tabular-nums;color:var(--skc-cyan);font-size:15px;font-weight:700}',
-'.skc-loads span{color:var(--dsw-alias-label-secondary);font-size:9px}',
 '.skc-desc{color:var(--dsw-alias-label-secondary);-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-top:3px;font-size:11.5px;line-height:1.5;display:-webkit-box;overflow:hidden}',
 '.skc-tags{flex-wrap:wrap;gap:4px;margin-top:7px;display:flex}',
 '.skc-tag{color:var(--dsw-alias-label-secondary);border:var(--lc-line-fine,1px solid var(--dsw-alias-border-l2));white-space:nowrap;border-radius:4px;padding:0 6px;font-size:10px;line-height:1.6}',
@@ -84,28 +75,13 @@ const CSS = [
 '.skc-feed-row:last-child{border-bottom:0}',
 '.skc-feed-row:nth-child(2n){background:color-mix(in srgb, var(--dsw-alias-label-secondary) 4%, transparent)}',
 '.skc-dot{width:8px;height:8px;border-radius:50%;flex:none}',
-'.skc-dot-inject{background:var(--skc-cyan);box-shadow:0 0 6px color-mix(in srgb, var(--skc-cyan) 55%, transparent)}',
 '.skc-dot-cli{background:var(--skc-violet);box-shadow:0 0 6px color-mix(in srgb, var(--skc-violet) 55%, transparent)}',
 '.skc-dot-skill{background:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary))}',
+'.skc-dot-distill{background:var(--skc-cyan);box-shadow:0 0 6px color-mix(in srgb, var(--skc-cyan) 55%, transparent)}',
 '.skc-dot-evolve{background:var(--dsw-alias-state-warning-primary,#d98014)}',
-'.skc-dot-auto{background:linear-gradient(135deg,var(--skc-violet),var(--skc-cyan));box-shadow:0 0 6px color-mix(in srgb, var(--skc-violet) 55%, transparent)}',
-'.skc-cand{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center;padding:10px 14px;border:1px dashed color-mix(in srgb, var(--skc-violet) 45%, var(--dsw-alias-border-l2));border-radius:10px;background:color-mix(in srgb, var(--skc-violet) 5%, transparent)}',
-'.skc-cand-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}',
-'.skc-cand-reason{font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-top:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
-'.skc-cand-act{display:flex;gap:6px}',
-'.skc-cand-act button{height:26px;padding:0 12px;border-radius:13px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;cursor:pointer;transition:color .12s,border-color .12s}',
-'.skc-cand-act button:hover{color:var(--dsw-alias-label-primary)}',
-'.skc-cand-act .skc-ok{border-color:color-mix(in srgb, var(--skc-cyan) 55%, transparent);color:var(--skc-cyan)}',
-'.skc-cand-act button:disabled{opacity:.4;cursor:default}',
-'.skc-cand-busy{font-size:11px;color:var(--skc-cyan);animation:skc-pulse 1.2s ease-in-out infinite}',
-'@keyframes skc-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
 '.skc-feed-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-primary);font-size:11.5px;font-weight:600;overflow-wrap:anywhere}',
 '.skc-feed-text{color:var(--dsw-alias-label-secondary);font-size:11px;margin-left:8px;overflow-wrap:anywhere}',
 '.skc-feed-time{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-variant-numeric:tabular-nums;white-space:nowrap;font-size:10px}',
-'.skc-eff{font-variant-numeric:tabular-nums;border-radius:5px;padding:0 6px;font-size:9.5px;font-weight:650;line-height:1.7}',
-'.skc-eff-hi{color:var(--dsw-alias-state-success-primary,#2ea043);background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#2ea043) 14%, transparent)}',
-'.skc-eff-mid{color:var(--dsw-alias-state-warning-primary,#d98014);background:color-mix(in srgb, var(--dsw-alias-state-warning-primary,#d98014) 14%, transparent)}',
-'.skc-eff-lo{color:var(--dsw-alias-state-error-primary,#cf222e);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#cf222e) 12%, transparent)}',
 '.skc-sect{color:var(--dsw-alias-label-secondary);letter-spacing:.14em;font-size:9px;font-weight:750;margin:4px 0 0}',
 '.skc-fold{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);font:inherit;cursor:pointer;color:var(--dsw-alias-label-secondary);letter-spacing:.1em;font-size:10px;font-weight:700;margin:6px 0 0;padding:8px 12px;align-items:center;gap:9px;display:flex;text-align:left;width:100%;border-radius:9px;transition:background-color .15s,border-color .15s,color .15s}',
 '.skc-fold:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);border-color:color-mix(in srgb, var(--skc-cyan) 40%, var(--dsw-alias-border-l2))}',
@@ -115,7 +91,6 @@ const CSS = [
 '@media (max-width:860px){.skc-hero{grid-template-columns:minmax(0,1fr)}.skc-stats{grid-template-columns:repeat(2,minmax(0,1fr));justify-content:stretch}}',
 ].join('\n')
 
-type SortMode = 'name' | 'loads'
 type Tab = 'repo' | 'log'
 
 function timeAgo(at: number): string {
@@ -134,7 +109,6 @@ export function LoreSkillPage() {
   const [payload, setPayload] = useState<ListPayload>()
   const [error, setError] = useState<string>()
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<SortMode>('name')
   const [open, setOpen] = useState<string>()
   const [detail, setDetail] = useState<Record<string, LoadPayload | 'loading' | string>>({})
 
@@ -179,19 +153,17 @@ export function LoreSkillPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const rows = (payload?.skills ?? []).filter(s =>
-      q === '' || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
-    return [...rows].sort((a, b) =>
-      sort === 'loads' ? (b.injectCount - a.injectCount) || a.name.localeCompare(b.name)
-                       : a.name.localeCompare(b.name))
-  }, [payload, query, sort])
+    return (payload?.skills ?? [])
+      .filter(s => q === '' || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [payload, query])
 
   const totals = useMemo(() => {
     const skills = payload?.skills ?? []
     return {
       n: skills.length,
-      loads: skills.reduce((s, x) => s + x.injectCount, 0),
-      res: skills.filter(x => x.resources.length > 0).length,
+      ws: skills.filter(x => x.scope === 'workspace').length,
+      glob: skills.filter(x => x.scope !== 'workspace').length,
       cli: skills.filter(x => x.hasCli).length,
     }
   }, [payload])
@@ -206,14 +178,13 @@ export function LoreSkillPage() {
         </div>
         <p className='skc-sub'>
           <code>{payload?.repoDir ?? '…'}</code>
-          {' · 检索 ' + (payload?.retrieval ?? '…')}
         </p>
       </div>
       <dl className='skc-stats'>
         <div className='skc-stat'><dt>{'技能数'}</dt><dd>{totals.n}</dd></div>
-        <div className='skc-stat skc-stat-accent'><dt>{'累计加载'}</dt><dd>{totals.loads}</dd></div>
+        <div className='skc-stat'><dt>{'全局'}</dt><dd>{totals.glob}</dd></div>
+        <div className='skc-stat skc-stat-accent'><dt>{'工作区'}</dt><dd>{totals.ws}</dd></div>
         <div className='skc-stat'><dt>{'已固化 CLI'}</dt><dd>{totals.cli}</dd></div>
-        <div className='skc-stat'><dt>{'显示中'}</dt><dd>{filtered.length}</dd></div>
       </dl>
     </header>
 
@@ -223,8 +194,6 @@ export function LoreSkillPage() {
         <button className={'skc-tab' + (tab === 'log' ? ' skc-tab-on' : '')} onClick={() => setTab('log')}>{'沉淀日志'}</button>
       </div>
       {tab === 'repo' && <input className='skc-search' placeholder='过滤技能名或描述…' value={query} onChange={e => setQuery(e.target.value)} />}
-      {tab === 'repo' && <button className={'skc-chip' + (sort === 'name' ? ' skc-chip-on' : '')} onClick={() => setSort('name')}>{'按名称'}</button>}
-      {tab === 'repo' && <button className={'skc-chip' + (sort === 'loads' ? ' skc-chip-on' : '')} onClick={() => setSort('loads')}>{'按加载'}</button>}
       <button className='skc-refresh' onClick={() => { if (tab === 'repo') void refresh(); else void refreshLog() }}>{'刷新'}</button>
       {tab === 'repo' && <span className='skc-count'>{filtered.length + ' / ' + totals.n}</span>}
     </div>
@@ -238,7 +207,7 @@ export function LoreSkillPage() {
 
     {tab === 'repo' && <div className='skc-list'>
       {filtered.map(s => {
-        const hue = s.injectCount > 0 ? 'var(--skc-cyan)' : 'var(--skc-violet)'
+        const hue = s.scope === 'workspace' ? 'var(--skc-cyan)' : 'var(--skc-violet)'
         const d = detail[s.name]
         const body = typeof d === 'object' && d !== null ? d.body : undefined
         return <div key={s.name} className={'skc-item' + (open === s.name ? ' skc-item-on' : '')}
@@ -251,12 +220,11 @@ export function LoreSkillPage() {
               {s.hasCli && <span className='skc-badge-cli' title={s.cliCmd ?? 'scripts/cli.py'}>{'⚡ CLI'}</span>}
               {s.scope === 'workspace' && <span className='skc-badge-ws' title={s.workspace ?? ''}>{'◈ 工作区'}</span>}
               {s.status !== undefined && s.status !== '' && <span className='skc-badge-status'>{s.status}</span>}
-              <span className='skc-loads'><b>{s.injectCount}</b><span>{'次加载'}</span></span>
             </span>
           </div>
           {s.description !== '' && <p className='skc-desc'>{s.description}</p>}
           {s.resources.length > 0 && <div className='skc-tags'>{s.resources.map(r => <span key={r} className='skc-tag'>{r}</span>)}</div>}
-          {open === s.name && <div className='skc-detail' onClick={e => e.stopPropagation()}>
+          {open === s.name && <div className='skc-detail' onClick={e => e.stopPropagation()}>}
             {d === 'loading' && <p className='skc-detail-loading'>{'加载正文…'}</p>}
             {typeof d === 'string' && d !== 'loading' && <p className='skc-detail-loading'>{'失败：' + d}</p>}
             {typeof d === 'object' && d !== null && d.cliCmd !== undefined && <p className='skc-cmd'>{'$ ' + d.cliCmd + ' --help'}</p>}
@@ -274,48 +242,22 @@ export function LoreSkillPage() {
   </div>
 }
 
-const DOT: Record<string, string> = { inject: 'skc-dot-inject', cli: 'skc-dot-cli', skill: 'skc-dot-skill', evolve: 'skc-dot-evolve' }
+const DOT: Record<string, string> = { distill: 'skc-dot-distill', cli: 'skc-dot-cli', skill: 'skc-dot-skill', evolve: 'skc-dot-evolve' }
 
 function LogView({ log }: { log: LogPayload }) {
   const [fold, setFold] = useState<Record<string, boolean>>({})
   const toggleFold = (k: string) => setFold(f => ({ ...f, [k]: !f[k] }))
-  const top = log.entries.slice(0, 8)
-  const maxInject = Math.max(1, ...top.map(e => e.injectCount))
   return <>
-    <dl className='skc-stats' style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))' }}>
+    <dl className='skc-stats' style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))' }}>
       <div className='skc-stat'><dt>{'会话输入'}</dt><dd>{log.sessions}</dd></div>
-      <div className='skc-stat skc-stat-accent'><dt>{'累计加载'}</dt><dd>{log.totalInjections}</dd></div>
-      <div className='skc-stat'><dt>{'有加载记录'}</dt><dd>{log.entries.length}</dd></div>
-          <div className='skc-stat' title={'注入后 15 分钟内 load 视为转化；skips 为无工具子代理跳过数'}><dt>{'召回转化'}</dt><dd>{log.recall === undefined ? '—' : log.recall.converts + '/' + log.recall.injects + (log.recall.injects > 0 ? ' (' + Math.round(log.recall.rate * 100) + '%)' : '')}</dd></div>
-      <div className='skc-stat'><dt>{'已固化 CLI'}</dt><dd>{log.cliCount + ' / ' + log.skills}</dd></div>
+      <div className='skc-stat'><dt>{'技能数'}</dt><dd>{log.skills}</dd></div>
+      <div className='skc-stat skc-stat-accent'><dt>{'已固化 CLI'}</dt><dd>{log.cliCount}</dd></div>
+      <div className='skc-stat'><dt>{'时间线事件'}</dt><dd>{log.timeline.length}</dd></div>
     </dl>
-
-    <button className='skc-fold' onClick={() => toggleFold('loads')} aria-expanded={!fold.loads}>
-      <span className={'skc-chev' + (fold.loads ? ' skc-chev-off' : '')}>{'▾'}</span>
-      {'最近加载 · 按时间排序（' + log.statsFile + '）'}
-      <span className='skc-fold-n'>{log.entries.length + ' 条 · ' + (fold.loads ? '点击展开' : '点击收起')}</span>
-    </button>
-    {!fold.loads && <div className='skc-feed'>
-      {top.length === 0 && <div className='skc-empty' style={{ border: 0 }}>{'暂无加载记录'}</div>}
-      {top.map(e => <div key={e.name} className='skc-feed-row' style={{ gridTemplateColumns: '14px minmax(0,1fr) auto' }}>
-        <span className='skc-dot skc-dot-inject' />
-        <span style={{ minWidth: 0 }}>
-          <span className='skc-feed-name'>{e.name}</span>
-          <span style={{ display: 'block', height: 3, borderRadius: 2, marginTop: 4, background: 'color-mix(in srgb, var(--dsw-alias-label-secondary) 15%, transparent)' }}>
-            <span style={{ display: 'block', height: '100%', borderRadius: 2, width: Math.round(e.injectCount / maxInject * 100) + '%', background: 'linear-gradient(90deg,var(--skc-violet),var(--skc-cyan))' }} />
-          </span>
-        </span>
-        <span style={{ textAlign: 'right' }}>
-          <span className='skc-feed-name' style={{ fontSize: 13 }}>{e.injectCount}</span>
-          <span className='skc-feed-text'>{' 次'}</span>
-          <span className='skc-feed-time' style={{ display: 'block' }}>{e.lastInjectedAt !== '' ? timeAgo(new Date(e.lastInjectedAt).getTime()) : ''}</span>
-        </span>
-      </div>)}
-    </div>}
 
     <button className='skc-fold' onClick={() => toggleFold('timeline')} aria-expanded={!fold.timeline}>
       <span className={'skc-chev' + (fold.timeline ? ' skc-chev-off' : '')}>{'▾'}</span>
-      {'沉淀时间线 · 入仓 / 固化 / 注入 / 演化运行'}
+      {'沉淀时间线 · 沉淀动作 / 入仓 / 固化 / 演化运行'}
       <span className='skc-fold-n'>{log.timeline.length + ' 条 · ' + (fold.timeline ? '点击展开' : '点击收起')}</span>
     </button>
     {!fold.timeline && <div className='skc-feed'>

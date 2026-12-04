@@ -4,8 +4,9 @@
  * 数据通道：host 半 /api/dsh-loreskill——
  *   GET  ?view=settings → { config（生效值）, user（用户层）, locked（组合层锁）, file }
  *   POST {config}       → 白名单校验 → 写用户层 → 活应用（repo.configure 换根）
- * 文案原则：白话标题 + 一行效果说明 + 单位/默认值标注；embedding 字段仅在
- * retrieval 三选一（localembedding 默认/embedding 远端/bm25 纯词汇），模式字段条件展开。
+ * 文案原则：白话标题 + 一行效果说明 + 单位/默认值标注。
+ * v2.0 极简架构：召回/检索体系退役——技能读取走原生投影（dsh-context 统计），
+ * embedding 只服务碎片查重（dedupe/merge）。
  */
 import { useEffect, useState } from 'react'
 
@@ -133,10 +134,9 @@ export function LoreSkillSettings() {
   if (payload === undefined || draft === undefined) return <section className='sc-settings'><style>{styles}</style><h2>LoreSkill</h2><p>加载中…</p></section>
 
   const d = draft
-  const retrieval = String(d.retrieval ?? 'localembedding')
   return <section className='sc-settings'><style>{styles}</style>
     <h2>LoreSkill</h2>
-    <p>把 LoreSkill 共享技能仓接进 DSH：主 agent 用 loreskill 工具按需检索/加载技能，加载次数回写遥测，会话可沉淀为新技能并固化成 CLI。</p>
+    <p>LoreSkill 是会话沉淀管线：agent 把会话里的可复用经验沉淀成技能存入共享仓（git 版本管理），仓单向投影到 DSH 原生技能目录进 catalog——模型原生选用，统计归 dsh-context。</p>
     <div className='sc-card'>
       <fieldset>
         <legend>技能仓</legend>
@@ -146,13 +146,8 @@ export function LoreSkillSettings() {
         <Txt title='共享技能仓目录' k='repoDir' locked={locked.has('repoDir')} draft={d} set={set}
           placeholder='~/.skillclaw/local-share/default/skills'
           hint='LoreSkill 共享仓的 skills 目录，每个子目录是一个技能（含 SKILL.md）。' />
-        <Txt title='加载遥测文件' k='statsFile' locked={locked.has('statsFile')} draft={d} set={set}
-          placeholder='~/.hermes/skills/skill_stats.json'
-          hint='skill_stats.json 路径：load 一次 inject_count +1，LoreSkill skills push/pull 共用此文件。' />
-        <Num title='搜索默认返回条数' k='topK' unit='条' locked={locked.has('topK')} draft={d} set={set}
-          hint='agent 调 loreskill search 且不指定 k 时返回的条数（默认 5）。' />
-        <Num title='技能正文上限' k='maxBodyChars' unit='字符' locked={locked.has('maxBodyChars')} draft={d} set={set}
-          hint='load 返回的 SKILL.md 正文截断长度，防止超长正文爆上下文（默认 12000，0 = 不截断）。' />
+        <Num title='会话列表返回条数' k='topK' unit='条' locked={locked.has('topK')} draft={d} set={set}
+          hint='agent 调 loreskill sessions 且不指定 k 时返回的条数（默认 5）。' />
         <Num title='仓目录重扫间隔' k='rescanIntervalMs' unit='毫秒' locked={locked.has('rescanIntervalMs')} draft={d} set={set}
           hint='技能清单缓存时间；新增/删除技能最多延迟该时长被看到（默认 10000）。' />
         <Chk title='投影到原生技能目录' hint='把仓里的技能复制到 DSH 原生技能目录（全局技能进系统级目录，工作区技能进项目级目录）——原生目录里的技能无需召回即可被模型自选加载；清单保护：用户手写/手工改过的文件绝不覆盖' k='projectNative' locked={locked.has('projectNative')} draft={d} set={set}
@@ -161,59 +156,27 @@ export function LoreSkillSettings() {
         />
         <Chk title='沉淀后自动 git 提交' k='gitCommit' locked={locked.has('gitCommit')} draft={d} set={set}
           hint='仓在 git 仓库内时（向上 ≤3 层），save/distill/crystallize/scope 写盘后自动本地 commit 该技能目录；只 commit 不 push，不在仓内静默跳过。' />
-        <Num title='提示词索引条数' k='promptIndexMaxSkills' unit='条' locked={locked.has('promptIndexMaxSkills')} draft={d} set={set}
-          hint='system prompt 里最多列出多少个技能的名字+简介（默认 15，0 = 不注入）。这是技能召回的关键：模型看得见才会用；仓大时多余条目靠 search 补。' />
       </fieldset>
       <fieldset>
-        <legend>检索</legend>
-        <p className='sc-legendsub'>选定一个语义引擎，统一喂饱 search 排序 / 碎片查重 / 主动召回兜底——不用分别配置。</p>
-        <div className='sc-row'><Name title='检索模式' k='retrieval' /><div className='sc-field'>
-          <select value={retrieval} disabled={locked.has('retrieval')} onChange={e => set('retrieval', e.target.value)}>
-            <option value='localembedding'>{'localembedding（默认）— 内置向量引擎，零配置离线可用'}</option>
-            <option value='embedding'>{'embedding — 自配远端向量服务（omlx 等，可用更大模型）'}</option>
-            <option value='bm25'>{'bm25 — 纯词汇匹配，关闭全部语义能力'}</option>
-          </select>
-          <Hint>{'内置引擎已打包进插件（bge-small-zh 中文优化 24MB，热推理约 2ms）；远端模式需要 OpenAI 兼容 /v1/embeddings 端点。引擎不可用时自动回落 bm25。'}</Hint>
-        </div></div>
-        <Chk title='正文参与检索' k='includeBodyInSearch' locked={locked.has('includeBodyInSearch')} draft={d} set={set}
-          hint='搜索时 SKILL.md 正文也计入打分；关掉只看名称+描述，更快但召回窄。' />
-        {retrieval === 'embedding' && <>
-          <Txt title='向量服务地址' k='embeddingBaseURL' locked={locked.has('embeddingBaseURL')} draft={d} set={set}
-            placeholder='http://127.0.0.1:8999/v1 或 https://api.xxx.com/v1'
-            hint='OpenAI 兼容 /v1 根地址（本地或远端都行），内部会请求 /embeddings。' />
-          <Txt title='向量模型' k='embeddingModel' locked={locked.has('embeddingModel')} draft={d} set={set}
-            placeholder='Qwen3-Embedding-0.6B-4bit-DWQ'
-            hint='服务侧注册的 embedding 模型名。' />
-          <Txt title='API Key 环境变量' k='embeddingApiKeyEnv' locked={locked.has('embeddingApiKeyEnv')} draft={d} set={set}
-            placeholder='OMLX_API_KEY'
-            hint='读这个环境变量的值作为 Bearer key，不直接存密钥。' />
-        </>}
-        {retrieval === 'localembedding' && <>
-          <Txt title='本地向量模型' k='localEmbeddingModel' locked={locked.has('localEmbeddingModel')} draft={d} set={set}
-            placeholder='Xenova/bge-small-zh-v1.5'
-            hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数，已随插件打包。' />
-          <Txt title='模型下载镜像' k='localEmbeddingMirror' locked={locked.has('localEmbeddingMirror')} draft={d} set={set}
-            placeholder='https://hf-mirror.com/'
-            hint='可选——仅在自定义模型需要下载时生效（国内直连困难时填 https://hf-mirror.com/），留空用官方源。内置默认模型无需下载。' />
-        </>}
-        {retrieval !== 'bm25' && <>
-          <Num title='向量召回阈值' k='localEmbeddingThreshold' unit='cos' locked={locked.has('localEmbeddingThreshold')} draft={d} set={set}
-            hint='语义召回的绝对地板（默认 0.42）——只杀低分垃圾，真正区分相关性靠下面的 margin 门。' />
-          <Num title='向量召回 margin 门' k='recallEmbedMargin' unit='Δcos' locked={locked.has('recallEmbedMargin')} draft={d} set={set}
-            hint='候选分须超出其余候选均值这么多才注入（默认 0.09；双模型实测：无关噪音 ≤0.079，真命中 ≥0.101）。向量空间里最相近的邻居永远存在，固定阈值分不开真假——margin 度量技能是否从分布里跳出来。调高更保守，调低更灵敏。' />
-          <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set
-            hint='沉淀入库前与既有技能算余弦相似度，超过此值判为同主题碎片并合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。bm25 模式无语义，用 Jaccard 兜底（弱）。' />}
-        </>}
-      </fieldset>
-      <fieldset>
-        <legend>主动召回</legend>
-        <p className='sc-legendsub'>{'不用等 agent 自己想起来搜——每条用户消息进上下文前，先在管线里做一次 BM25 检索，命中就把「该 load 哪个技能」的指针一并注入。毫秒级、无网络、误报成本几十 token。'}</p>
-        <Chk title='启用主动召回' k='recallInject' locked={locked.has('recallInject')} draft={d} set={set}
-          hint='关闭后回到纯索引披露模式（只靠 system prompt 列表 + agent 自觉 search）。' />
-        <Num title='召回最低分' k='recallMinScore' unit='分' locked={locked.has('recallMinScore')} draft={d} set={set}
-          hint='BM25 命中分低于此值不注入（默认 4）。调低更敏感更多召回，调高更克制。' />
-        <Num title='单次召回上限' k='recallMaxSkills' unit='个' locked={locked.has('recallMaxSkills')} draft={d} set={set}
-          hint='一条消息最多注入几个技能指针（默认 2）；同一技能 30 分钟内不会重复召回。' />
+        <legend>碎片查重</legend>
+        <p className='sc-legendsub'>{'沉淀入库前，与仓里既有技能算语义相似度——同主题碎片自动合并而不是越攒越多。内置向量引擎（bge-small-zh 中文优化 24MB，已随插件打包）懒加载首选；引擎不可用时可按需配远端后备；都没有退 Jaccard 词汇重叠（弱）。'}</p>
+        <Num title='碎片合并阈值' k='dedupeThreshold' unit='cos' locked={locked.has('dedupeThreshold')} draft={d} set={set}
+          hint='与既有技能余弦相似度超过此值判为同主题碎片走合并（默认 0.80；实测：换皮同主题 0.80-0.86，同域不同任务 0.72-0.76）。调高更保守少合并，调低更激进。' />
+        <Txt title='本地向量模型' k='localEmbeddingModel' locked={locked.has('localEmbeddingModel')} draft={d} set={set}
+          placeholder='Xenova/bge-small-zh-v1.5'
+          hint='transformers.js 兼容的 feature-extraction 模型（HuggingFace hub id）。默认 bge-small-zh-v1.5 中文优化 2400 万参数，已随插件打包。' />
+        <Txt title='模型下载镜像' k='localEmbeddingMirror' locked={locked.has('localEmbeddingMirror')} draft={d} set={set}
+          placeholder='https://hf-mirror.com/'
+          hint='可选——仅在自定义模型需要下载时生效（国内直连困难时填 https://hf-mirror.com/），留空用官方源。内置默认模型无需下载。' />
+        <Txt title='远端向量服务（后备）' k='embeddingBaseURL' locked={locked.has('embeddingBaseURL')} draft={d} set={set}
+          placeholder='留空禁用；http://127.0.0.1:8999/v1 或 https://api.xxx.com/v1'
+          hint='本地引擎不可用时的后备：OpenAI 兼容 /v1 根地址，内部会请求 /embeddings。留空则不可用后退 Jaccard。' />
+        <Txt title='远端向量模型' k='embeddingModel' locked={locked.has('embeddingModel')} draft={d} set={set}
+          placeholder='Qwen3-Embedding-0.6B-4bit-DWQ'
+          hint='服务侧注册的 embedding 模型名（仅后备服务启用时有效）。' />
+        <Txt title='后备 API Key 环境变量' k='embeddingApiKeyEnv' locked={locked.has('embeddingApiKeyEnv')} draft={d} set={set}
+          placeholder='OMLX_API_KEY'
+          hint='读这个环境变量的值作为 Bearer key，不直接存密钥；空则回退 ~/.dsh/.credentials.yaml refs。' />
       </fieldset>
       <fieldset>
         <legend>沉淀模型（可选）</legend>

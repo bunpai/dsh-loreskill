@@ -1,10 +1,10 @@
 /**
  * dedupe —— 碎片检测：distill/save 入库前，判新技能是否与现有技能本质重复。
  *
- * 引擎统一（beta.26）：retrieval 模式选定的语义引擎（内置 localembedding 或远端
- * embedding）做 cosine 查重，阈值 dedupeThreshold（默认 0.80）；bm25 模式走
- * Jaccard token 重叠（name+description，tokenizeBM25 同款分词），固定阈值 0.5。
- * 语义判定无果不回落 jaccard（防误并），引擎故障才回落。
+ * 引擎统一（v2.0）：resolveEmbedder 语义引擎（内置子进程懒加载优先，远端
+ * OpenAI 兼容端点后备）做 cosine 查重，阈值 dedupeThreshold（默认 0.80）；
+ * 引擎不可用走 Jaccard token 重叠（name+description，tokenizeBM25 同款分词），
+ * 固定阈值 0.5。语义判定无果不回落 jaccard（防误并），引擎故障才回落。
  *
  * 命中后的合并动作不在本模块——调用方决定（LLM 合并正文 + overwrite）。
  */
@@ -46,8 +46,8 @@ export function findSimilarJaccard(entries: SkillEntry[], candidateText: string,
 
 export async function findSimilarSkill(entries: SkillEntry[], candidateText: string, config: Config, excludeName?: string): Promise<SimilarMatch | undefined> {
   try {
-    // 引擎统一（beta.26）：retrieval 模式选定的引擎（内置或远端）做语义查重；
-    // bm25 模式走 Jaccard。语义判定无果就是不果——不回落，避免 jaccard 误并；
+    // 引擎统一（v2.0）：resolveEmbedder 解析的引擎（内置或远端）做语义查重；
+    // 引擎不可用走 Jaccard。语义判定无果就是不果——不回落，避免 jaccard 误并；
     // 引擎炸了才回落。
     const emb = await resolveEmbedder(config)
     if (emb !== undefined) {

@@ -1,29 +1,31 @@
 /**
- * dsh-loreskill —— LoreSkill 共享技能仓的渐进式披露插件。
+ * dsh-loreskill —— 会话沉淀管线插件（v2.0 极简架构）。
  *
- * 架构：一个 loreskill 工具 + 一行 systemPrompt 提示。
- * 技能不进 catalog、不占常驻上下文；load 回写 skill_stats.json 让
- * LoreSkill 的 push 质量门与演化回路照常工作。
- * 动作：list/search/load 查仓；sessions/transcript 看 DSH 会话；
- * save 会话沉淀为 draft 技能；crystallize 把稳定部分固化成 scripts/cli.py。
+ * 架构（单向流）：
+ *   会话 → loreskill 工具（save/distill）→ ~/.dsh/loreskill/repo/（git 真相源，
+ *   versions/ 归档、碎片合并）→ 投影同步 → 原生技能目录（~/.dsh/skills 或
+ *   <项目>/.dsh/skills）→ 原生 catalog 收录 → 模型原生加载，dsh-context 统计。
+ *
+ * 插件只做「写」侧与同步：沉淀工具、投影循环、反思提醒、面板。
+ * 「读」侧零代码——v1 时代的召回注入/prompt 索引/search-load 工具动作全部退役
+ * （原生投影验证了它们的冗余）。
  *
  * 契约照 dsh-mastermind：inject 硬依赖 tools/systemPrompt；config 层
- * 默认 → cordis.patch.yml config: 覆写。
+ * 默认 → cordis.patch.yml config: 覆写 → 用户层（GUI）最高优先。
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
-import { SkillRepo, expandHome, type SkillEntry } from './repo.js'
+import { SkillRepo } from './repo.js'
 import { createLoreskillTool } from './tool.js'
 import { ConfigSchema } from './schema.js'
 import { wireApi } from './api.js'
-import { composeConfig, readUserConfigSync, userConfigPath } from './user-config.js'
+import { composeConfig, readUserConfigSync } from './user-config.js'
 import { callChat, readLoreskillLlmConfig, type ChatFn } from './distill.js'
 import { logEvent, logFile, markPluginInstance } from './log.js'
-import { createRecallTracker, wireDistillReminder, wireRecall } from './recall.js'
-import { preloadLocalEmbedder, resetLocalEmbedder, disposeLocalEmbedder, localEmbedStatus } from './local-embed.js'
+import { wireDistillReminder } from './reminder.js'
+import { resetLocalEmbedder, disposeLocalEmbedder } from './local-embed.js'
 import { projectAll } from './project.js'
-import path from 'node:path'
 import { readFileSync } from 'node:fs'
 
 /** 插件版本（读包根 package.json；失败 'unknown'）——诊断横幅与 ?view=diag 用 */
@@ -52,7 +54,6 @@ async function chatViaDshLlm(llm: LlmLike, provider: string, model: string, sys:
     else if (chunk.type === 'finish') {
       const kind = chunk.reason?.kind ?? 'stop'
       if (kind === 'aborted' || kind === 'error') {
-        // 终局原因细化：failure 对象截断序列化——glm 系偶发流式错误排障要看细节（m05124 Windows 日志分析）
         let detail = ''
         try {
           const f = chunk.reason?.failure
@@ -109,18 +110,16 @@ export function apply(ctx: Context, patchConfig: Config) {
       state.user = next
       state.config = composeConfig(next, patch)
       repo.configure(state.config.repoDir, state.config.rescanIntervalMs)
-      // 向量引擎配置变更：模型/镜像/开关变了作废重来，按新配置重新预热
-      if ('retrieval' in next || 'localEmbeddingModel' in next || 'localEmbeddingMirror' in next) {
+      // 向量引擎配置变更：模型/镜像变了作废重来（下次使用时按新配置懒加载）
+      if ('localEmbeddingModel' in next || 'localEmbeddingMirror' in next) {
         resetLocalEmbedder()
-        preloadLocalEmbedder(state.config)
       }
-      logEvent('info', 'config.apply', { keys: Object.keys(next).join(','), retrieval: state.config.retrieval })
+      logEvent('info', 'config.apply', { keys: Object.keys(next).join(',') })
     },
   })
-  const recallTracker = createRecallTracker()
-  const disposeTool = ctx.tools.register(createLoreskillTool(repo, () => state.config, resolveChat, recallTracker))
-  // 子代理门控（recall 与 reminder 共享）：可见工具集没有 loreskill 的 agent
-  // （restricted spawn/fork）不注——指针无法兑现就是垃圾。scope key 即 agent 对象本身
+  const disposeTool = ctx.tools.register(createLoreskillTool(repo, () => state.config, resolveChat))
+  // 子代理门控（reminder 用）：可见工具集没有 loreskill 的 agent
+  // （restricted spawn/fork）不提醒——提醒了也兑现不了。scope key 即 agent 对象本身
   // （agent-loop createScope(loopCtx, this)），tools.get 与 presentation/dispatch
   // 走同一可见性解析器，restriction 语义正确。
   const hasTool = (agent: unknown): boolean => {
@@ -131,44 +130,16 @@ export function apply(ctx: Context, patchConfig: Config) {
       return t.get('loreskill', agent as object) !== undefined
     } catch { return true }
   }
-  const disposeRecall = wireRecall(ctx, {
-    getConfig: () => state.config,
-    repo,
-    tracker: recallTracker,
-    hasTool,
-  })
-  // 周期沉淀反思提醒（beta.18）：hermes 式每 N 轮问一次「要不要沉淀」——
-  // 体内时机补外部裁判的盲区，文案明写「没有就忽略」防凑数。
+  // 事件驱动沉淀反思提醒（beta.22）：任务完成+有验证结果时问一次「要不要沉淀」——
+  // 体内时机补自觉沉淀的盲区，文案明写「没有就忽略」防凑数。
   const disposeReminder = wireDistillReminder(ctx, {
     getConfig: () => state.config,
     hasTool,
   })
 
-  // 本地向量引擎后台预热（beta.24）：冷启动含下载 ~5s，不能阻塞插件加载——
-  // fire-and-forget，recall 在 ready 前静默走纯 BM25；失败安静留痕。
-  preloadLocalEmbedder(state.config)
-
-  // ---- system prompt 技能索引（召回修复的核心）----
-  // 教训（Windows beta.4 实测）：纯渐进式披露 = 模型看不见仓里有什么 → 永远不主动
-  // search → 沉淀了但零调用。Lauren 播客方法论：描述必须在 context 里可见，模型靠
-  // 识别而非探索。systemPrompt section 的 text 支持函数形式（每次组装时求值），
-  // 但要求同步——repo.list() 是异步的，故用后台定时器维护同步快照。
-  let promptEntries: SkillEntry[] = []
-  let promptIndexSig = ''
-  const refreshPromptEntries = () => {
-    void repo.list().then(entries => {
-      promptEntries = entries
-      // 索引观测：内容变化时落一条 debug 日志——他机排障时确认索引确实建起来了
-      const sig = entries.map(e => e.name).join(',')
-      if (sig !== promptIndexSig) {
-        promptIndexSig = sig
-        logEvent('debug', 'prompt.index', { count: entries.length, names: sig.slice(0, 200) })
-      }
-    }).catch(() => undefined)
-  }
   // 原生投影循环（beta.29）：仓→native 技能目录单向同步。签名驱动——
   // 名字/SKILL.md mtime/scope/workspace/cliMtime 任一变化才真跑投影；
-  // 覆盖全部变更源：工具动作、auto-distill、手动编辑、git pull（外部变更
+  // 覆盖全部变更源：工具动作、手动编辑、git pull（外部变更
   // 靠 15s 轮询收敛，不追即时——投影不是热路径）。
   let projectSig = ''
   let projecting = false
@@ -189,35 +160,18 @@ export function apply(ctx: Context, patchConfig: Config) {
     }
   }
 
-  refreshPromptEntries()
   void projectSync()
   const indexTimer = setInterval(() => {
-    refreshPromptEntries()
     void projectSync()
   }, 15000)
 
-  /** 单行截断描述（索引行用） */
-  const oneLine = (s: string, cap: number): string => {
-    const flat = s.replace(/\s+/g, ' ').trim()
-    return flat.length <= cap ? flat : flat.slice(0, cap - 1) + '…'
-  }
-
+  // systemPrompt section（v2.0 简化版）：不再注入技能索引——技能在原生 catalog
+  // 里模型原生可见。只留沉淀管线的使用指引（save/distill 的时机与纪律）。
   const sectionText = (): string => {
-    const head = '## LoreSkill shared skill repo\n\n- Additional skills live in a LoreSkill shared repo (' + expandHome(state.config.repoDir) + ') and are NOT in the skill catalog. Call the loreskill tool: list / search / load to read skills; sessions / transcript to inspect past DSH sessions; save (name + full SKILL.md body, optional cli) to write a skill yourself — you lived the session so you are the best author; distill (name, optional session/instruction) to auto-draft via the configured distill model, only for long past sessions you did not live; crystallize (name) to scaffold scripts/cli.py for stable commands; scope (name + scope) to relabel a skill global↔workspace.\n- Scope tags: always pass cwd=<your cwd> on list/search: workspace-scoped skills only show when their bound path equals or contains your cwd, and omitting cwd hides all of them; when saving decide scope by this test: would the rule hold in a different project? If yes use global (default); if no use workspace with workspace=<abs path>. When the user corrects a practice you must UPDATE the existing skill with overwrite=true (old version archived to versions/vN) instead of duplicating.'
-    const cap = state.config.promptIndexMaxSkills
-    if (cap <= 0 || promptEntries.length === 0) {
-      return head + '\n- BEFORE answering how-to/experience/套路-style questions or starting non-trivial work, run loreskill action=search with the task keywords: distilled skills hold proven know-how that beats re-deriving it.'
-    }
-    const lines: string[] = []
-    const shown = promptEntries.slice(0, cap)
-    for (const e of shown) {
-      const desc = oneLine(e.description, 90)
-      const wsTag = e.scope === 'workspace' && e.workspace !== undefined && e.workspace !== '' ? ' ◈ workspace: ' + e.workspace : ''
-      lines.push('- **' + e.name + '**' + wsTag + ' — ' + desc)
-    }
-    const more = promptEntries.length - shown.length
-    if (more > 0) lines.push('- …以及 ' + more + ' 个更多——用 loreskill action=search 按关键词查找')
-    return head + '\n\n### Repo skills (' + promptEntries.length + ')\n' + lines.join('\n') + '\n\n- When the user task matches ANY skill listed above, you MUST call loreskill action=load with its exact name BEFORE acting on the task — these skills are distilled from past sessions and hold proven know-how that beats re-deriving it. The list may be incomplete for large repos: for how-to/experience/套路-style questions also run loreskill action=search with the task keywords.'
+    return '## LoreSkill 沉淀管线\n\n' +
+      '- 本会话中沉淀的技能保存在 LoreSkill 仓（' + state.config.repoDir + '），自动投影进原生技能目录进 catalog——**技能的查找与加载走原生 skill 机制，不需要任何专用工具动作**（v2.0 起 loreskill 工具只做写侧）。\n' +
+      '- 当这段会话产生了可复用的做法、排障路径、或用户纠正点时，用 loreskill 工具沉淀：action=save（name + 完整 SKILL.md body，可选 cli 参数固化 scripts/cli.py）亲手撰写——你亲历了会话，你是最好的作者；内容太长太杂才用 action=distill（session 传 last）借沉淀模型成稿。用 sessions / transcript 查阅过往 DSH 会话。\n' +
+      '- 撰写纪律：description 先能力/问题类型后领域实例；命令逐字保真；用户纠正记入「历史教训」小节；正文不写工具使用指引。scope 判定：换个项目这条规则还成立吗——成立 global（默认），不成立 scope=workspace + workspace=<abs path>，传 cwd=<你的 cwd>。用户纠正已有实践时必须 overwrite=true 更新同名技能（旧版自动归档 versions/vN），不要另起新名制造碎片。'
   }
 
   const disposeSection = ctx.systemPrompt.section({
@@ -237,19 +191,15 @@ export function apply(ctx: Context, patchConfig: Config) {
     platform: process.platform + '/' + process.arch,
     api: api.mounted ? 'mounted' : 'pending',
     repoDir: state.config.repoDir,
-    statsFile: state.config.statsFile,
     sessionsDir: state.config.sessionsDir,
-    retrieval: state.config.retrieval,
-    topK: state.config.topK,
     distill: state.config.distillProvider !== '' ? state.config.distillProvider + '/' + state.config.distillModel : '(fallback config.yaml)',
-    localEmbed: state.config.retrieval === 'localembedding' ? state.config.localEmbeddingModel : '(n/a)',
+    projectNative: state.config.projectNative,
     logFile: logFile(),
   })
   console.info('[dsh-loreskill] loaded（api: ' + (api.mounted ? 'mounted' : 'pending') + '）')
   return () => {
     clearInterval(indexTimer)
     disposeTool()
-    disposeRecall()
     disposeReminder()
     disposeSection()
     disposeLocalEmbedder()
